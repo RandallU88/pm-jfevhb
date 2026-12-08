@@ -1,5 +1,5 @@
 {
-  "_how_to_add": "To add a friend's house: copy the home entry, give it a new unique id, a name and label, and the lat/lon of the house (decimal degrees, e.g. from a right-click in OpenStreetMap). kind can be home, friend or place. Then run python3 tools/fetch_and_build.py to fill in x/y (or leave x/y out: the game computes them from lat/lon). Markers outside the quarter-mile square are skipped.",
+  "_how_to_add": "To add a friend's house: copy the home entry, give it a new unique id, a name and label, and the lat/lon of the house (decimal degrees, for example from a right-click in openstreetmap.org). kind can be home, friend or place. x/y are optional: the game converts lat/lon itself. Markers outside the quarter-mile square are skipped.",
   "markers": [
     {
       "id": "home",
@@ -9,9 +9,7 @@
       "lat": 40.8060658,
       "lon": -81.5054548,
       "source": "Centroid of the building footprint on the Stark County parcel for 879 Phillips Rd NE",
-      "start": true,
-      "x": 749.0,
-      "y": 834.0
+      "start": true
     }
   ]
 }

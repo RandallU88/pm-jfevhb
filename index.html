@@ -7,30 +7,42 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="format-detection" content="telephone=no">
 <meta name="robots" content="noindex, nofollow">
-<title>Phillips Road Walk</title>
+<title>Phillips Road Pixel Walk</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <canvas id="view"></canvas>
-<div id="hud">
-  <div id="where">Loading map...</div>
-  <div id="homeHint"></div>
-  <div id="banner" class="hidden"></div>
+<div id="hud"><div id="where">Loading...</div><div id="homeHint"></div></div>
+<div id="dialog" class="hidden"></div>
+<div id="pad" aria-label="Walk">
+  <svg viewBox="0 0 100 100" width="100%" height="100%">
+    <circle cx="50" cy="50" r="48" fill="#1e2a44" stroke="#3a4a6e" stroke-width="3"/>
+    <g fill="#e8ecf6" stroke="#9aa6c4" stroke-width="1.5">
+      <rect id="dU" x="36" y="8" width="28" height="30" rx="5"/>
+      <rect id="dD" x="36" y="62" width="28" height="30" rx="5"/>
+      <rect id="dL" x="8" y="36" width="30" height="28" rx="5"/>
+      <rect id="dR" x="62" y="36" width="30" height="28" rx="5"/>
+      <rect x="36" y="36" width="28" height="28" fill="#e8ecf6" stroke="none"/>
+    </g>
+    <circle cx="50" cy="50" r="7" fill="#b8c0d6"/>
+    <g fill="#1e2a44"><path d="M50 14 L59 28 L41 28Z"/><path d="M50 86 L59 72 L41 72Z"/><path d="M14 50 L28 41 L28 59Z"/><path d="M86 50 L72 41 L72 59Z"/></g>
+  </svg>
 </div>
-<div id="pad" aria-label="Walk"><div id="padRing"></div><div id="padKnob"></div></div>
+<button id="bLook">Look</button>
 <div id="btns">
-  <button id="bMap">Map</button>
+  <button id="bMap" aria-label="Map">Map</button>
   <button id="bIn" aria-label="Zoom in">+</button>
   <button id="bOut" aria-label="Zoom out">&minus;</button>
-  <button id="bLines">Lines</button>
+  <button id="bLines" aria-label="Lot lines">Lots</button>
 </div>
 <div id="mapScreen" class="hidden">
   <canvas id="mapCanvas"></canvas>
   <div id="mapInfo">
     <b>Quarter mile around 879 Phillips Rd NE, Massillon</b><br>
-    Imagery: USGS NAIP, 26 May 2023 (public domain). Buildings: Microsoft Building Footprints (ODbL).
-    Roads, parcels, sidewalks: Stark County GIS. Water, streams, paths: &copy; OpenStreetMap contributors (ODbL).
+    Pixel world built from real data: roads, sidewalks and lot lines from Stark County GIS; building footprints from
+    Microsoft (ODbL); trees, lawns, driveways and pools traced from USGS NAIP 2023 aerial imagery (public domain);
+    creek and park paths &copy; OpenStreetMap contributors (ODbL). 1 tile = 1.5 m.
   </div>
   <button id="bClose">Back</button>
 </div>

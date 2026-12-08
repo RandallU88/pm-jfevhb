@@ -1,0 +1,51 @@
+{
+  "frame_w": 32,
+  "frame_h": 58,
+  "anchor": "bottom-center, feet on row 55",
+  "rows": {
+    "idle": {
+      "row": 0,
+      "frames": 2
+    },
+    "walk_down": {
+      "row": 1,
+      "frames": 4
+    },
+    "walk_up": {
+      "row": 2,
+      "frames": 4
+    },
+    "walk_left": {
+      "row": 3,
+      "frames": 4
+    },
+    "walk_right": {
+      "row": 4,
+      "frames": 4
+    }
+  },
+  "palette": [
+    "#192F51",
+    "#241A1A",
+    "#2F7DE1",
+    "#343131",
+    "#3A2418",
+    "#474039",
+    "#5D1910",
+    "#623116",
+    "#821A10",
+    "#8B5A2B",
+    "#8D2014",
+    "#9A2014",
+    "#B27A3F",
+    "#B3262E",
+    "#E8B48A",
+    "#F2B544"
+  ],
+  "shared_accents_used": [
+    "coat_red",
+    "skin",
+    "lantern_gold",
+    "reindeer_brown"
+  ]
+}
