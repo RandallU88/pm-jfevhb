@@ -63,7 +63,7 @@ function init(mk) {
       if (!best && !blocked(home.x + dx + 6, home.y + dy + 6)) best = [home.x + dx + 6, home.y + dy + 6];
   G.player.x = best[0]; G.player.y = best[1];
   resize(); G.cam.x = camTarget().x; G.cam.y = camTarget().y;
-  G.k16 = k16; G.world = WORLD; G.isSolid = (x, y) => blocked(x, y);
+  G.parcels = M.parcels; G.k16 = k16; G.world = WORLD; G.isSolid = (x, y) => blocked(x, y);
   G.ready = true; requestAnimationFrame(loop);
 }
 
@@ -251,6 +251,7 @@ function render() {
   // road names and marker labels on top, in screen pixels
   const k = S / dpr;
   vctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (G.lots) drawLotLabels(vctx, q => (q * k16 - cx) * k, q => (q * k16 - cy) * k, k16 * k, 13, domRects(), W, H);
   vctx.font = '700 12px "Trebuchet MS",sans-serif'; vctx.textAlign = 'center'; vctx.textBaseline = 'middle';
   for (const L of labels) {
     const sx = (L.x - cx) * k, sy = (L.y - cy) * k;
@@ -297,6 +298,37 @@ function drawLots(cx, cy) {
   }
 }
 
+// Lot address labels (real Stark County site addresses). Full address if it fits inside the lot, else the house
+// number only; labels never overlap each other or the on-screen controls.
+function drawLotLabels(c, toX, toY, scale, fpx, avoid, vw, vh) {
+  c.save(); c.font = '700 ' + fpx + 'px "Trebuchet MS",sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.lineJoin = 'round'; c.lineWidth = Math.max(3, fpx / 3.4); c.strokeStyle = '#0b1020';
+  const drawn = [], list = M.parcels.filter(q => q.addr).sort((a, b) => b.lw - a.lw);
+  const hit = (b, r) => !(b[2] <= r[0] || r[2] <= b[0] || b[3] <= r[1] || r[3] <= b[1]);
+  for (const q of list) {
+    const x = toX(q.lbl[0]), y = toY(q.lbl[1]), lw = q.lw * scale;
+    if (x < -60 || y < -20 || x > vw + 60 || y > vh + 20) continue;
+    for (const txt of [q.addr, q.num]) {
+      const w = c.measureText(txt).width, box = [x - w / 2 - 3, y - fpx * 0.62, x + w / 2 + 3, y + fpx * 0.62];
+      if (txt === q.addr && w > lw * 0.98) continue;                 // full address does not fit this lot: try the number
+      if (txt === q.num && w > lw * 1.25) break;                      // not even the number fits
+      if (avoid.some(r => hit(box, r)) || drawn.some(r => hit(box, r))) continue;
+      c.strokeText(txt, x, y); c.fillStyle = q.addr === HOME_ADDR ? '#ffd2d2' : '#fff6b0'; c.fillText(txt, x, y);
+      drawn.push(box); q.shown = txt; break;
+    }
+  }
+  c.restore();
+}
+const HOME_ADDR = '879 Phillips Rd NE';
+function domRects() {   // on-screen controls the labels must stay clear of
+  const out = [];
+  for (const id of ['pad', 'btns', 'bLook', 'hud', 'dialog']) {
+    const e = $(id); if (!e || getComputedStyle(e).display === 'none') continue;
+    const r = e.getBoundingClientRect(); if (r.width) out.push([r.left - 4, r.top - 4, r.right + 4, r.bottom + 4]);
+  }
+  return out;
+}
+
 // ---------- map screen ----------
 let ovImg = null;
 function toggleMap(force) {
@@ -317,6 +349,11 @@ function drawMap() {
   k.setTransform(1, 0, 0, 1, 0, 0); k.drawImage(ovImg, 0, 0, mc.width, mc.height);
   k.setTransform(dpr, 0, 0, dpr, 0, 0);
   const f = s / WORLD, fs = Math.max(10, Math.round(s / 60));
+  if (G.lots) {   // lot lines and house numbers on the whole-map screen too
+    k.strokeStyle = 'rgba(255,235,80,.85)'; k.lineWidth = 1;
+    for (const pc of M.parcels) for (const ring of pc.poly) { k.beginPath(); ring.forEach((q, i) => { const x = q[0] * k16 * f, y = q[1] * k16 * f; i ? k.lineTo(x, y) : k.moveTo(x, y); }); k.stroke(); }
+    drawLotLabels(k, q => q * k16 * f, q => q * k16 * f, k16 * f, Math.max(8, Math.round(s / 80)), [], s, s);
+  }
   k.font = '700 ' + fs + 'px "Trebuchet MS",sans-serif'; k.textAlign = 'center'; k.textBaseline = 'middle';
   for (const L of labels) { k.save(); k.translate(L.x * f, L.y * f); k.rotate(L.a); k.lineWidth = 3; k.strokeStyle = '#0b1020'; k.strokeText(L.text, 0, 0); k.fillStyle = '#fff'; k.fillText(L.text, 0, 0); k.restore(); }
   for (const mk of markers) {
