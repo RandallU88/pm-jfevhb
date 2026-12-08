@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="format-detection" content="telephone=no">
+<meta name="robots" content="noindex, nofollow">
+<title>Phillips Road Walk</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="hud">
+  <div id="where">Loading map...</div>
+  <div id="homeHint"></div>
+  <div id="banner" class="hidden"></div>
+</div>
+<div id="pad" aria-label="Walk"><div id="padRing"></div><div id="padKnob"></div></div>
+<div id="btns">
+  <button id="bMap">Map</button>
+  <button id="bIn" aria-label="Zoom in">+</button>
+  <button id="bOut" aria-label="Zoom out">&minus;</button>
+  <button id="bLines">Lines</button>
+</div>
+<div id="mapScreen" class="hidden">
+  <canvas id="mapCanvas"></canvas>
+  <div id="mapInfo">
+    <b>Quarter mile around 879 Phillips Rd NE, Massillon</b><br>
+    Imagery: USGS NAIP, 26 May 2023 (public domain). Buildings: Microsoft Building Footprints (ODbL).
+    Roads, parcels, sidewalks: Stark County GIS. Water, streams, paths: &copy; OpenStreetMap contributors (ODbL).
+  </div>
+  <button id="bClose">Back</button>
+</div>
+<div id="draft">DRAFT</div>
+<script src="game.js"></script>
+</body>
+</html>

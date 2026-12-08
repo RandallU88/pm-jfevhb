@@ -1,0 +1,27 @@
+html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#1d2a1d;
+  touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
+  -webkit-tap-highlight-color:transparent;overscroll-behavior:none;font-family:-apple-system,system-ui,Helvetica,Arial,sans-serif}
+#view{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+.hidden{display:none!important}
+#hud{position:fixed;top:calc(env(safe-area-inset-top) + 8px);left:calc(env(safe-area-inset-left) + 8px);
+  pointer-events:none;color:#fff;font-size:14px;line-height:1.3;max-width:55vw}
+#hud > div{background:rgba(0,0,0,.55);border-radius:8px;padding:4px 9px;margin-bottom:4px;display:inline-block;clear:both;float:left}
+#homeHint:empty{display:none!important}
+#hud #banner{background:#fff8d6;color:#3a2b00;border:2px solid #c99a00;font-weight:700;font-size:15px}
+#pad{position:fixed;left:calc(env(safe-area-inset-left) + 14px);bottom:calc(env(safe-area-inset-bottom) + 14px);
+  width:var(--pad);height:var(--pad);touch-action:none}
+#padRing{position:absolute;inset:0;border-radius:50%;background:rgba(255,255,255,.18);border:3px solid rgba(255,255,255,.6);box-sizing:border-box}
+#padKnob{position:absolute;left:50%;top:50%;width:42%;height:42%;margin:-21% 0 0 -21%;border-radius:50%;
+  background:rgba(255,255,255,.85);box-shadow:0 2px 6px rgba(0,0,0,.4)}
+#btns{position:fixed;right:calc(env(safe-area-inset-right) + 10px);bottom:calc(env(safe-area-inset-bottom) + 14px);
+  display:grid;grid-template-columns:repeat(2,var(--btn));gap:8px}
+#btns button,#bClose{width:var(--btn);height:var(--btn);border-radius:14px;border:2px solid rgba(255,255,255,.8);
+  background:rgba(20,30,20,.7);color:#fff;font-size:calc(var(--btn)*0.28);font-weight:700;touch-action:none;padding:0}
+#btns button.on{background:rgba(200,150,0,.85)}
+#bIn,#bOut{font-size:calc(var(--btn)*0.5)!important}
+#mapScreen{position:fixed;inset:0;background:rgba(10,15,10,.94);touch-action:none}
+#mapCanvas{position:absolute;left:0;top:0}
+#mapInfo{position:absolute;color:#ddd;font-size:11px;line-height:1.35;padding:6px 8px;background:rgba(0,0,0,.5);border-radius:6px}
+#bClose{position:absolute;right:calc(env(safe-area-inset-right) + 10px);top:calc(env(safe-area-inset-top) + 10px);width:auto;padding:0 14px}
+#draft{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 4px);
+  background:#c0392b;color:#fff;font:700 11px sans-serif;padding:2px 6px;border-radius:4px;opacity:.85;pointer-events:none;z-index:9}
