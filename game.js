@@ -423,7 +423,10 @@ function render() {
   ctx.fillStyle = '#0b1020'; ctx.fillRect(0, 0, buf.width, buf.height);
   if (lowZoom) ctx.setTransform(S, 0, 0, S, 0, 0);
   const CW = P.chunk_px;
-  for (const c of chunks) {
+  // far zoom-out: one cached half-size picture of the whole area (ground + trees) instead of chunks and ~2000 trees
+  const useFar = lowZoom && S <= 0.5;
+  if (useFar) { const fc = farCanvas(); ctx.drawImage(fc, -cx, -cy, WORLD, WORLD); }
+  for (const c of useFar ? [] : chunks) {
     const x = c.i * CW - cx, y = c.j * CW - cy;
     if (x > bw || y > bh || x + CW < 0 || y + CW < 0) continue;
     ctx.drawImage(c.im, x, y);
@@ -435,13 +438,14 @@ function render() {
   // trees and the walker or car, sorted by their feet so you can walk behind trees
   const p = G.player, pk = p.y, cell = P.tree_cell[0], sizes = P.tree_sizes;
   const vis = [];
-  for (const t of sortedTrees) {
+  for (const t of useFar ? [] : sortedTrees) {
     const R = sizes[t.si] * T / 2;
     if (t.cx + cell / 2 < cx || t.cx - cell / 2 > cx + bw || t.cy + R + T < cy || t.cy - R > cy + bh) continue;
     vis.push(t);
   }
   let drewPlayer = false;
   const pr = {x0: p.x - 12, x1: p.x + 12, y0: p.y - 42, y1: p.y};
+  if (useFar) { drawPlayer(p, cx, cy); drewPlayer = true; vis.length = 0; }
   for (const t of vis) {
     if (!drewPlayer && t.key > pk) { drawPlayer(p, cx, cy); drewPlayer = true; }
     const dia = sizes[t.si], R = dia * T / 2, sx = t.li * cell, sy = t.si * P.tree_cell[1] + (cell - dia * T);
@@ -497,6 +501,20 @@ function drawCar(x, y, dir, cx, cy) {   // 88 px frames, car body 76 x 36 px
   const k = {up: 0, right: 1, down: 2, left: 3}[dir] || 0, v = k % 2 === 0, X = Math.round(x - cx), Y = Math.round(y - cy);
   ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.fillRect(X - (v ? 17 : 37) + 2, Y - (v ? 37 : 17) + 3, v ? 38 : 78, v ? 78 : 38);
   ctx.drawImage(carImg, k * 88, 0, 88, 88, X - 44, Y - 44, 88, 88);
+}
+let farImg = null, farArea = null;
+function farCanvas() {   // ground chunks and all trees drawn once at half resolution
+  if (farImg && farArea === curArea) return farImg;
+  const c = document.createElement('canvas'); c.width = Math.ceil(WORLD / 2); c.height = Math.ceil(WORLD / 2);
+  const g = c.getContext('2d'); g.imageSmoothingEnabled = false; g.scale(0.5, 0.5);
+  const CW = P.chunk_px;
+  for (const ch of chunks) g.drawImage(ch.im, ch.i * CW, ch.j * CW);
+  const cell = P.tree_cell[0], sizes = P.tree_sizes;
+  for (const t of sortedTrees) {
+    const dia = sizes[t.si], R = dia * T / 2, sx = t.li * cell, sy = t.si * P.tree_cell[1] + (cell - dia * T);
+    g.drawImage(treesImg, sx, sy, cell, dia * T + T, Math.round(t.cx - cell / 2), Math.round(t.cy - R), cell, dia * T + T);
+  }
+  farImg = c; farArea = curArea; return c;
 }
 function drawPlayerMarker(cx, cy, k) {   // zoomed out: keep the walker or car easy to find with a small ring and arrow
   if (!lowZoom) return;
