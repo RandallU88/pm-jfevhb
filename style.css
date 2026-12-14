@@ -56,3 +56,5 @@ body.menu #bCar,body.menu #bAreas{display:none}
 @media (orientation:portrait){#pkBody{flex-direction:column}}
 #loadMsg{position:fixed;left:50%;top:45%;transform:translate(-50%,-50%);background:#fffbea;color:#2a1d00;border:3px solid #1e2a44;border-radius:8px;
   padding:10px 16px;font-weight:700;z-index:25;pointer-events:none;max-width:80vw;text-align:center}
+
+#btns button:disabled{opacity:.4;color:#9aa6c4}

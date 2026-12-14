@@ -6,11 +6,14 @@
 const SPEED = 82;                 // game px per second, same as Reindeer Rescue's overworld
 const SPR_SCALE = 0.75;           // walker sprite drawn at 3/4 size, as in the overworld
 const CAR_SPEED = 250;            // game px per second in the car (about 3x walking)
-const ZOOM_DIV = [400, 300, 210]; // short side of the screen shows about this many game px
+// short side of the screen shows about this many game px. The last three are the original levels (default 300);
+// the first four zoom out until the short side shows about a whole area (4288 game px).
+const ZOOM_DIV = [4300, 2400, 1350, 740, 400, 300, 210];
+const ZOOM_DEFAULT = 5;
 const $ = (id) => document.getElementById(id);
 const view = $('view'), vctx = view.getContext('2d');
 const buf = document.createElement('canvas'), ctx = buf.getContext('2d');
-const G = window.__game = {ready: false, errors: [], keys: {}, pad: {x: 0, y: 0}, zoomIdx: 1, lots: false, mapOpen: false,
+const G = window.__game = {ready: false, errors: [], keys: {}, pad: {x: 0, y: 0}, zoomIdx: ZOOM_DEFAULT, lots: false, mapOpen: false,
   player: {x: 0, y: 0, dir: 'down', t: 0, moving: false}, cam: {x: 0, y: 0}, driving: false, car: null, pickerOpen: false, loading: false};
 let P, M, markers = [], chunks = [], treesImg, walker, grid, solid, N, T, WORLD, k16, labels = [], sortedTrees;
 let AREAS = [], CITYMETA = null, MK = {markers: []}, carImg = null, cityImg = null, curArea = null, looping = false;
@@ -281,10 +284,14 @@ tapButton($('pkClose'), () => openPicker(false));
   b.addEventListener('click', carAction);
 })();
 addEventListener('keydown', e => { if (e.code === 'KeyC') carAction(); if (e.code === 'KeyG') openPicker(!G.pickerOpen); });
-function zoom(d) { G.zoomIdx = Math.max(0, Math.min(ZOOM_DIV.length - 1, G.zoomIdx + d)); resize(); }
+function zoom(d) { G.zoomIdx = Math.max(0, Math.min(ZOOM_DIV.length - 1, G.zoomIdx + d)); resize(); updateZoomButtons(); }
+function updateZoomButtons() {   // - is disabled at the widest level, + at the closest
+  $('bOut').disabled = G.zoomIdx === 0; $('bIn').disabled = G.zoomIdx === ZOOM_DIV.length - 1;
+  $('bOut').setAttribute('aria-disabled', String(G.zoomIdx === 0)); $('bIn').setAttribute('aria-disabled', String(G.zoomIdx === ZOOM_DIV.length - 1));
+}
 
 // ---------- layout ----------
-let dpr = 1, W = 0, H = 0, S = 2;
+let dpr = 1, W = 0, H = 0, S = 2, lowZoom = false;
 function layoutCarButton() {   // small pill at bottom centre; raised above the control row when the screen is too narrow
   const b = $('bCar'); if (!b) return;
   const s = Math.min(W, H), pad = Math.round(Math.max(112, Math.min(170, s * 0.3))), btn = Math.round(Math.max(46, Math.min(58, s * 0.11))), big = Math.round(Math.max(64, Math.min(96, s * 0.17)));
@@ -303,13 +310,20 @@ function layoutCarButton() {   // small pill at bottom centre; raised above the 
 function resize() {
   dpr = Math.min(window.devicePixelRatio || 1, 3); W = innerWidth; H = innerHeight;
   view.width = Math.round(W * dpr); view.height = Math.round(H * dpr);
-  S = Math.max(2, Math.round(Math.min(W, H) * dpr / ZOOM_DIV[G.zoomIdx]));  // whole device px per game px
-  buf.width = Math.ceil(view.width / S); buf.height = Math.ceil(view.height / S);
+  const div = ZOOM_DIV[G.zoomIdx];
+  if (div <= 400) {   // original levels: whole device px per game px, buffer in game px, upscaled crisply
+    S = Math.max(2, Math.round(Math.min(W, H) * dpr / div)); lowZoom = false;
+    buf.width = Math.ceil(view.width / S); buf.height = Math.ceil(view.height / S);
+  } else {           // zoomed out past the original widest: buffer at device resolution, world drawn scaled down
+    S = Math.min(W, H) * dpr / div; lowZoom = true;
+    buf.width = view.width; buf.height = view.height;
+  }
+  updateZoomButtons();
   const s = Math.min(W, H);
   document.documentElement.style.setProperty('--pad', Math.round(Math.max(112, Math.min(170, s * 0.3))) + 'px');
   document.documentElement.style.setProperty('--btn', Math.round(Math.max(46, Math.min(58, s * 0.11))) + 'px');
   document.documentElement.style.setProperty('--big', Math.round(Math.max(64, Math.min(96, s * 0.17))) + 'px');
-  G.view = {S, bw: buf.width, bh: buf.height};
+  G.view = {S, bw: buf.width, bh: buf.height, lowZoom, zoomIdx: G.zoomIdx, div: ZOOM_DIV[G.zoomIdx]};
   if (G.mapOpen) drawMap();
   if (G.pickerOpen) drawCity();
   layoutCarButton();
@@ -324,8 +338,9 @@ function loop(t) {
   try { if (!G.mapOpen && !G.pickerOpen) update(dt); render(); } catch (e) { G.errors.push(String(e)); throw e; }
   requestAnimationFrame(loop);
 }
+function viewGame() { return lowZoom ? {w: buf.width / S, h: buf.height / S} : {w: buf.width, h: buf.height}; }
 function camTarget() {
-  const bw = buf.width, bh = buf.height, p = G.player;
+  const vg = viewGame(), bw = vg.w, bh = vg.h, p = G.player;
   let x = p.x - bw / 2, y = p.y - 20 - bh / 2;
   x = bw >= WORLD ? (WORLD - bw) / 2 : Math.max(0, Math.min(WORLD - bw, x));
   y = bh >= WORLD ? (WORLD - bh) / 2 : Math.max(0, Math.min(WORLD - bh, y));
@@ -402,9 +417,11 @@ function look() {
 // ---------- drawing ----------
 function render() {
   if (G.mapOpen) return;
-  const bw = buf.width, bh = buf.height, cx = Math.round(G.cam.x), cy = Math.round(G.cam.y);
+  const vg = viewGame(), bw = vg.w, bh = vg.h, cx = Math.round(G.cam.x), cy = Math.round(G.cam.y);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.imageSmoothingEnabled = false;
-  ctx.fillStyle = '#0b1020'; ctx.fillRect(0, 0, bw, bh);
+  ctx.fillStyle = '#0b1020'; ctx.fillRect(0, 0, buf.width, buf.height);
+  if (lowZoom) ctx.setTransform(S, 0, 0, S, 0, 0);
   const CW = P.chunk_px;
   for (const c of chunks) {
     const x = c.i * CW - cx, y = c.j * CW - cy;
@@ -438,12 +455,14 @@ function render() {
   // edge of the quarter-mile square
   ctx.strokeStyle = '#f2b544'; ctx.lineWidth = 2; ctx.strokeRect(-cx + 1, -cy + 1, WORLD - 2, WORLD - 2);
   // upscale to the screen, crisp
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
   vctx.imageSmoothingEnabled = false;
   vctx.setTransform(1, 0, 0, 1, 0, 0);
-  vctx.drawImage(buf, 0, 0, bw * S, bh * S);
+  if (lowZoom) vctx.drawImage(buf, 0, 0); else vctx.drawImage(buf, 0, 0, buf.width * S, buf.height * S);
   // road names and marker labels on top, in screen pixels
   const k = S / dpr;
   vctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  drawPlayerMarker(cx, cy, k);
   if (G.lots) drawLotLabels(vctx, q => (q * k16 - cx) * k, q => (q * k16 - cy) * k, k16 * k, 13, domRects(), W, H);
   vctx.font = '700 12px "Trebuchet MS",sans-serif'; vctx.textAlign = 'center'; vctx.textBaseline = 'middle';
   for (const L of labels) {
@@ -478,6 +497,16 @@ function drawCar(x, y, dir, cx, cy) {   // 88 px frames, car body 76 x 36 px
   const k = {up: 0, right: 1, down: 2, left: 3}[dir] || 0, v = k % 2 === 0, X = Math.round(x - cx), Y = Math.round(y - cy);
   ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.fillRect(X - (v ? 17 : 37) + 2, Y - (v ? 37 : 17) + 3, v ? 38 : 78, v ? 78 : 38);
   ctx.drawImage(carImg, k * 88, 0, 88, 88, X - 44, Y - 44, 88, 88);
+}
+function drawPlayerMarker(cx, cy, k) {   // zoomed out: keep the walker or car easy to find with a small ring and arrow
+  if (!lowZoom) return;
+  const p = G.player, sx = (p.x - cx) * k, sy = (p.y - 14 - cy) * k, r = 15;
+  vctx.save();
+  vctx.lineWidth = 4; vctx.strokeStyle = '#0b1020'; vctx.beginPath(); vctx.arc(sx, sy, r, 0, Math.PI * 2); vctx.stroke();
+  vctx.lineWidth = 2.5; vctx.strokeStyle = '#f2b544'; vctx.beginPath(); vctx.arc(sx, sy, r, 0, Math.PI * 2); vctx.stroke();
+  vctx.fillStyle = '#f2b544'; vctx.strokeStyle = '#0b1020'; vctx.lineWidth = 1.5;
+  vctx.beginPath(); vctx.moveTo(sx - 6, sy - r - 11); vctx.lineTo(sx + 6, sy - r - 11); vctx.lineTo(sx, sy - r - 3); vctx.closePath(); vctx.fill(); vctx.stroke();
+  vctx.restore();
 }
 function drawPlayer(p, cx, cy) { if (G.driving && G.car) drawCar(p.x, p.y, G.car.dir, cx, cy); else drawWalker(p, cx, cy); }
 function drawWalker(p, cx, cy) {
