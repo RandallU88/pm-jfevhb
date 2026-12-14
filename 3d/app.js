@@ -21,7 +21,7 @@ const ROOFS = [[[122, 128, 140], [96, 102, 114]], [[140, 98, 68], [112, 76, 52]]
 const WALLS = [[230, 220, 195], [188, 198, 208], [168, 92, 68], [214, 206, 186], [200, 190, 160]];
 const LEAVES = [[[35, 88, 38], [50, 115, 46]], [[50, 115, 46], [74, 145, 58]], [[74, 145, 58], [104, 172, 74]]];
 const CAM_DIST = [4, 6, 8.6, 15, 28, 60, 120, 300];   // 8.6 m at 37 degrees pitch puts a 1.83 m Randall at about 16 percent of the screen height
-const WALK = 4.2, CAR_SPEED = 15, CAR_HL = 2.3, CAR_HW = 0.95, FOOT = 0.3;
+const WALK = 4.2, CAR_SPEED = 15, CAR_HL = 2.3, CAR_HW = 1.17, FOOT = 0.3;
 
 let S, SIZE, TM, NT, TN, TSTEP, H0 = [], grid, solid;
 const getJSON = u => fetch(u).then(r => { if (!r.ok) throw new Error(u + ' ' + r.status); return r.json(); });
@@ -329,25 +329,25 @@ function buildCar() {   // matches the approved 2D car: two reds with a lighter 
     quad([x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1], k); quad([x0, y0, z1], [x1, y0, z1], [x1, y0, z0], [x0, y0, z0], k);
   };
   const RED = lin('#C4342E'), RED2 = lin('#962422'), HOOD = lin('#E8685C'), TAIL = lin('#7A1414'), LAMP = lin('#FFD84A'), TYRE = lin('#1c1c20'), GLS = lin('#5B8DBF'), GLS2 = lin('#466E96'), DARK = lin('#2a2c32'), BUMP = lin('#6b6f76'), ROOF = lin('#A82A2C');
-  box(-2.3, 2.3, 0.3, 0.9, -0.86, 0.86, RED);              // body
-  box(-2.3, 2.3, 0.3, 0.5, -0.88, 0.88, RED2);             // darker sills
-  box(0.95, 2.3, 0.9, 1.0, -0.8, 0.8, HOOD);               // lighter hood
-  box(-2.3, -1.4, 0.9, 0.98, -0.8, 0.8, RED);              // boot lid
-  const cab = [[1.05, 0.9], [0.6, 1.46], [-1.1, 1.46], [-1.45, 0.9]], win = [[0.72, 0.98], [0.52, 1.4], [-0.95, 1.4], [-1.25, 0.98]];
-  for (const z of [0.8, -0.8]) {   // cabin sides in dark red with blue side windows
+  box(-2.3, 2.3, 0.3, 0.85, -0.95, 0.95, RED);              // body
+  box(-2.3, 2.3, 0.3, 0.48, -0.97, 0.97, RED2);             // darker sills
+  box(0.8, 2.3, 0.85, 0.95, -0.88, 0.88, HOOD);               // lighter hood
+  box(-2.3, -1.6, 0.85, 0.93, -0.88, 0.88, RED);              // boot lid
+  const cab = [[0.8, 0.85], [0.35, 1.27], [-1.4, 1.27], [-1.75, 0.85]], win = [[0.52, 0.93], [0.3, 1.21], [-1.25, 1.21], [-1.55, 0.93]];   // lower, set back: longer hood
+  for (const z of [0.88, -0.88]) {   // cabin sides in dark red with blue side windows
     quad([cab[0][0], cab[0][1], z], [cab[1][0], cab[1][1], z], [cab[2][0], cab[2][1], z], [cab[3][0], cab[3][1], z], RED2);
     const zz = z * 1.006; quad([win[0][0], win[0][1], zz], [win[1][0], win[1][1], zz], [win[2][0], win[2][1], zz], [win[3][0], win[3][1], zz], GLS2);
   }
-  quad([0.6, 1.46, -0.8], [-1.1, 1.46, -0.8], [-1.1, 1.46, 0.8], [0.6, 1.46, 0.8], ROOF);     // roof
-  quad([1.05, 0.9, -0.78], [1.05, 0.9, 0.78], [0.6, 1.46, 0.78], [0.6, 1.46, -0.78], GLS);      // windscreen
-  quad([-1.45, 0.9, 0.78], [-1.45, 0.9, -0.78], [-1.1, 1.46, -0.78], [-1.1, 1.46, 0.78], GLS2); // rear window
-  box(-0.7, -0.64, 1.46, 1.5, -0.7, 0.7, DARK); box(0.0, 0.06, 1.46, 1.5, -0.7, 0.7, DARK);   // roof rack bars
-  for (const z of [0.58, -0.58]) { box(2.3, 2.37, 0.62, 0.84, z - 0.22, z + 0.22, LAMP); box(-2.37, -2.3, 0.62, 0.84, z - 0.22, z + 0.22, TAIL); }
+  quad([0.35, 1.27, -0.88], [-1.4, 1.27, -0.88], [-1.4, 1.27, 0.88], [0.35, 1.27, 0.88], ROOF);     // roof
+  quad([0.8, 0.85, -0.86], [0.8, 0.85, 0.86], [0.35, 1.27, 0.86], [0.35, 1.27, -0.86], GLS);      // windscreen
+  quad([-1.75, 0.85, 0.86], [-1.75, 0.85, -0.86], [-1.4, 1.27, -0.86], [-1.4, 1.27, 0.86], GLS2); // rear window
+  box(-1.05, -0.99, 1.27, 1.31, -0.78, 0.78, DARK); box(-0.3, -0.24, 1.27, 1.31, -0.78, 0.78, DARK);   // roof rack bars
+  for (const z of [0.64, -0.64]) { box(2.3, 2.37, 0.6, 0.8, z - 0.24, z + 0.24, LAMP); box(-2.37, -2.3, 0.6, 0.8, z - 0.24, z + 0.24, TAIL); }
   box(2.3, 2.34, 0.55, 0.8, -0.2, 0.2, DARK); box(-2.34, -2.3, 0.4, 0.6, -0.5, 0.5, BUMP);
-  for (const x of [1.45, -1.45]) for (const z of [0.93, -0.93]) box(x - 0.4, x + 0.4, 0.0, 0.72, z - 0.14, z + 0.14, TYRE);
+  for (const x of [1.45, -1.45]) for (const z of [1.02, -1.02]) box(x - 0.4, x + 0.4, 0.0, 0.72, z - 0.15, z + 0.15, TYRE);
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); g.computeVertexNormals();
   carGroup = new THREE.Group(); const body = new THREE.Mesh(g, new THREE.MeshLambertMaterial({vertexColors: true, flatShading: true, side: THREE.DoubleSide})); body.receiveShadow = true; carGroup.add(body);
-  const blob = new THREE.Mesh(new THREE.PlaneGeometry(5.0, 2.3).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({color: 0x000000, transparent: true, opacity: 0.28, depthWrite: false})); blob.position.y = 0.06; carGroup.add(blob);
+  const blob = new THREE.Mesh(new THREE.PlaneGeometry(5.0, 2.55).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({color: 0x000000, transparent: true, opacity: 0.28, depthWrite: false})); blob.position.y = 0.06; carGroup.add(blob);
   G.carTris = P.length / 9; carGroup.visible = false; scene.add(carGroup); G.carGroup = carGroup;
 }
 
@@ -411,11 +411,11 @@ function hitTree(ex, ez, dx, dz, dy, ay, umax, R, ylo, yhi) {
   u1 = Math.max(0, u1); u2 = Math.min(umax, u2); if (u1 > u2) return false;
   const y1 = ay + u1 * dy, y2 = ay + u2 * dy; return Math.max(y1, y2) >= ylo && Math.min(y1, y2) <= yhi;
 }
-function updateFades() {
-  const a = camera.position, b = cam.target, wantH = new Set(), wantT = new Set();
+function scanBlockers(b, endGap, wantH, wantT) {
+  const a = camera.position;
   const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, len = Math.hypot(dx, dy, dz);
   if (len < 90) {
-    const end = Math.max(0, len - 0.8), n = Math.max(1, Math.ceil(end / 0.5));
+    const end = Math.max(0, len - endGap), n = Math.max(1, Math.ceil(end / 0.5));
     for (let s = 0; s <= n; s++) {
       const t = s / n * end / len, x = a.x + dx * t, y = a.y + dy * t, z = a.z + dz * t;
       for (const [ox, oz] of OFFM) { const h = houseAt(x + ox, z + oz); if (h >= 0 && y < houseTop[h] + 0.3) wantH.add(h); }
@@ -428,6 +428,14 @@ function updateFades() {
         if (hitTree(ex, ez, dx, dz, dy, a.y, umax, t.r + 0.4, t.y0 - 0.6, t.y1 + 0.5) || hitTree(ex, ez, dx, dz, dy, a.y, umax, 0.6, t.y, t.y0)) wantT.add(k);
       }
     }
+  }
+}
+function updateFades() {
+  const wantH = new Set(), wantT = new Set();
+  scanBlockers(cam.target, 0.8, wantH, wantT);
+  if (G.driving && G.car) {   // the car is longer than Randall: also check the car's centre and both ends, so a canopy over the car fades too
+    const c = G.car, fx = Math.cos(c.h) * 1.9, fz = Math.sin(c.h) * 1.9;
+    for (const k of [0, 1, -1]) scanBlockers(new THREE.Vector3(c.x + fx * k, heightAt(c.x + fx * k, c.z + fz * k) + 1.0, c.z + fz * k), 0.3, wantH, wantT);
   }
   let ch = false;
   for (const h of houseFaded) if (!wantH.has(h)) { const [s, n] = houseRange[h]; fadeH.array.fill(0, s, s + n); houseFaded.delete(h); ch = true; }
