@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="format-detection" content="telephone=no">
+<meta name="robots" content="noindex, nofollow">
+<title>Area 1 in 3D - Massillon Pixel Walk</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports": {"three": "./vendor/three.module.min.js"}}</script>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="hud"><div id="areaName">Area 1 in 3D</div><div id="elev">Loading...</div><div id="where"></div></div>
+<a id="b2d" href="../" aria-label="Back to the 2D map">2D map</a>
+<button id="bExag" aria-label="Exaggerate height times 2" aria-pressed="false">Height x1</button>
+<div id="dialog" class="hidden"></div>
+<div id="pad" aria-label="Walk">
+  <svg viewBox="0 0 100 100" width="100%" height="100%">
+    <circle cx="50" cy="50" r="48" fill="#1e2a44" stroke="#3a4a6e" stroke-width="3"/>
+    <g fill="#e8ecf6" stroke="#9aa6c4" stroke-width="1.5">
+      <rect id="dU" x="36" y="8" width="28" height="30" rx="5"/>
+      <rect id="dD" x="36" y="62" width="28" height="30" rx="5"/>
+      <rect id="dL" x="8" y="36" width="30" height="28" rx="5"/>
+      <rect id="dR" x="62" y="36" width="30" height="28" rx="5"/>
+      <rect x="36" y="36" width="28" height="28" fill="#e8ecf6" stroke="none"/>
+    </g>
+    <circle cx="50" cy="50" r="7" fill="#b8c0d6"/>
+    <g fill="#1e2a44"><path d="M50 14 L59 28 L41 28Z"/><path d="M50 86 L59 72 L41 72Z"/><path d="M14 50 L28 41 L28 59Z"/><path d="M86 50 L72 41 L72 59Z"/></g>
+  </svg>
+</div>
+<button id="bLook">Look</button>
+<button id="bCar" aria-label="Get in or out of the car">CAR</button>
+<div id="btns">
+  <button id="bView" aria-label="Reset the camera">View</button>
+  <button id="bIn" aria-label="Camera closer">+</button>
+  <button id="bLines" aria-label="Lot address labels">Lots</button>
+  <button id="bOut" aria-label="Camera farther">&minus;</button>
+</div>
+<div id="loadMsg">Loading 3D terrain...</div>
+<div id="draft">DRAFT</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

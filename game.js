@@ -104,7 +104,7 @@ function init(entry) {
   $('areaName').textContent = 'Area ' + curArea.n + ': ' + curArea.name;
   $('mapTitle').textContent = 'Area ' + curArea.n + ': ' + curArea.name + ', Massillon';
   resize(); G.cam.x = camTarget().x; G.cam.y = camTarget().y;
-  G.parcels = M.parcels; G.k16 = k16; G.world = WORLD; G.isSolid = (x, y) => blocked(x, y); G.isRoad = isRoadAt; G.carBlocked = carBlocked; G.nearestCarSpot = nearestCarSpot; G.area = curArea.n; G.areaName = curArea.name;
+  G.parcels = M.parcels; G.k16 = k16; G.world = WORLD; G.isSolid = (x, y) => blocked(x, y); G.isRoad = isRoadAt; G.carBlocked = carBlocked; G.nearestCarSpot = nearestCarSpot; G.area = curArea.n; G.areaName = curArea.name; document.body.classList.toggle('area1', curArea.n === 1);
   edgeT = 0; hudT = 0;
   G.ready = true; if (!looping) { looping = true; requestAnimationFrame(loop); }
 }
@@ -275,6 +275,7 @@ tapButton($('bOut'), () => zoom(-1));
 tapButton($('bLines'), () => { G.lots = !G.lots; $('bLines').classList.toggle('on', G.lots); });
 tapButton($('bLook'), () => look());
 tapButton($('bAreas'), () => openPicker(true));
+tapButton($('b3d'), () => { location.href = '3d/'; });   // Area 1 only: the 3D walkaround
 tapButton($('pkClose'), () => openPicker(false));
 (function () {   // big tactile car button: presses down while touched
   const b = $('bCar');

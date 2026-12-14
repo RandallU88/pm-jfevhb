@@ -58,3 +58,8 @@ body.menu #bCar,body.menu #bAreas{display:none}
   padding:10px 16px;font-weight:700;z-index:25;pointer-events:none;max-width:80vw;text-align:center}
 
 #btns button:disabled{opacity:.4;color:#9aa6c4}
+
+#b3d{display:none;position:fixed;top:calc(env(safe-area-inset-top) + 70px);right:calc(env(safe-area-inset-right) + 16px);height:46px;min-width:64px;padding:0 16px;
+  border-radius:9px;border:2px solid #e8ecf6;background:#2d6a3e;color:#fff;font-weight:700;font-size:15px;box-shadow:0 2px 0 #0b1020;touch-action:none}
+body.area1 #b3d{display:block}
+body.menu #b3d{display:none}
