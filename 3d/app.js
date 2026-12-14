@@ -20,26 +20,54 @@ if (/[?&]draft=1/.test(location.search) || document.querySelector('meta[name=rob
 const ROOFS = [[[122, 128, 140], [96, 102, 114]], [[140, 98, 68], [112, 76, 52]], [[168, 82, 64], [136, 62, 48]], [[86, 90, 98], [66, 70, 78]], [[176, 178, 182], [148, 150, 156]]];
 const WALLS = [[230, 220, 195], [188, 198, 208], [168, 92, 68], [214, 206, 186], [200, 190, 160]];
 const LEAVES = [[[35, 88, 38], [50, 115, 46]], [[50, 115, 46], [74, 145, 58]], [[74, 145, 58], [104, 172, 74]]];
-const CAM_DIST = [5, 8, 11, 22, 40, 80, 160, 320];
-const WALK = 4.2, CAR_SPEED = 15, CAR_HL = 2.3, CAR_HW = 0.95, FOOT = 0.3, WALL_H = 4.0;
+const CAM_DIST = [4, 6, 8.6, 15, 28, 60, 120, 300];   // 8.6 m at 37 degrees pitch puts a 1.83 m Randall at about 16 percent of the screen height
+const WALK = 4.2, CAR_SPEED = 15, CAR_HL = 2.3, CAR_HW = 0.95, FOOT = 0.3;
 
 let S, SIZE, TM, NT, TN, TSTEP, H0 = [], grid, solid;
 const getJSON = u => fetch(u).then(r => { if (!r.ok) throw new Error(u + ' ' + r.status); return r.json(); });
 const loadTex = u => new Promise((ok, no) => new THREE.TextureLoader().load(u, ok, undefined, () => no(new Error('texture ' + u))));
 
-// ---------- renderer ----------
+// ---------- renderer, sky, haze, one sun with a small shadow map that follows the player ----------
 const canvas = $('view');
 const renderer = new THREE.WebGLRenderer({canvas, antialias: true, powerPreference: 'high-performance'});
 G.pixelRatio = Math.min(window.devicePixelRatio || 1, 2); renderer.setPixelRatio(G.pixelRatio);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false;
 const scene = new THREE.Scene();
-const SKY = 0x9fd3f0;
-scene.background = new THREE.Color(SKY);
-scene.fog = new THREE.Fog(SKY, 300, 1400);
-const camera = new THREE.PerspectiveCamera(55, 1, 0.3, 3000);
-scene.add(new THREE.HemisphereLight(0xdfefff, 0x5a6a3a, 1.35));
-const sun = new THREE.DirectionalLight(0xfff4e0, 1.9); sun.position.set(-0.55, 1, 0.35); scene.add(sun);   // low-ish NW sun shows the slopes
+const HAZE = new THREE.Color('#d3e6f2');
+scene.fog = new THREE.Fog(HAZE, 60, 700);
+const camera = new THREE.PerspectiveCamera(55, 1, 0.4, 3000);
+const sky = new THREE.Mesh(new THREE.SphereGeometry(1500, 24, 14), new THREE.ShaderMaterial({side: THREE.BackSide, depthWrite: false, fog: false,
+  uniforms: {top: {value: new THREE.Color('#1c5aae')}, hor: {value: HAZE}},
+  vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: 'uniform vec3 top; uniform vec3 hor; varying vec3 vP; void main(){ float h = normalize(vP).y; float t = smoothstep(0.0, 0.5, h); gl_FragColor = vec4(mix(hor, top, t), 1.0);\n#include <colorspace_fragment>\n}'}));
+sky.renderOrder = -10; sky.frustumCulled = false; scene.add(sky);
+scene.add(new THREE.HemisphereLight(0xe4f0ff, 0x7d8c58, 1.55));
+const SUN_DIR = new THREE.Vector3(-0.55, 0.85, 0.75).normalize();   // sun from the south-west, about 50 degrees up
+const sun = new THREE.DirectionalLight(0xfff1d8, 2.9); sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.06;
+scene.add(sun, sun.target);
 G.renderer = renderer; G.renderOnce = () => renderer.render(scene, camera);
+// a few objects fade to 30 percent (dithered, so no sorting problems) when they sit between the camera and Randall
+function fadePatch(mat) {
+  mat.onBeforeCompile = sh => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aFade;\nvarying float vFade;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvFade = aFade;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vFade;\nfloat bay2(vec2 a){ a = floor(a); return fract(a.x * 0.5 + a.y * a.y * 0.75); }\nfloat bay4(vec2 a){ return bay2(0.5 * a) * 0.25 + bay2(a); }')
+      .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (vFade > 0.5 && bay4(floor(gl_FragCoord.xy * 0.5)) > 0.31) discard;');
+  };
+  mat.customProgramCacheKey = () => 'fade30';
+}
+const SHADOW_EXT = [30, 40, 50, 65, 100, 150, 240, 330];
+let shadowC = new THREE.Vector3(1e9, 0, 0), shadowExt = 0, shadowDirty = true;
+function updateShadow() {
+  const ext = SHADOW_EXT[G.camIdx], c = cam.target;
+  if (!shadowDirty && shadowExt === ext && Math.hypot(c.x - shadowC.x, c.z - shadowC.z) < ext * 0.2) return;
+  shadowDirty = false; shadowExt = ext; shadowC.copy(c);
+  const L = ext * 1.5 + 120, sc = sun.shadow.camera;
+  sun.target.position.set(c.x, c.y, c.z); sun.position.copy(sun.target.position).addScaledVector(SUN_DIR, L);
+  sc.left = -ext; sc.right = ext; sc.top = ext; sc.bottom = -ext; sc.near = 1; sc.far = L + ext * 1.5 + 80; sc.updateProjectionMatrix();
+  sun.target.updateMatrixWorld(); sun.updateMatrixWorld(); renderer.shadowMap.needsUpdate = true; G.shadowUpdates = (G.shadowUpdates || 0) + 1;
+}
 
 // ---------- terrain height (matches the mesh triangles exactly) ----------
 function hv(i, j) { return H0[j * TN + i] * G.exag; }
@@ -72,8 +100,9 @@ function walkFree(x, z) {
 }
 G.carFits = carFits; G.isRoad = isRoad; G.walkFree = walkFree;
 
-// ---------- build: terrain ----------
-let terrainMesh, houseMesh, trunkMesh, crownA, crownB, homeMarker;
+// ---------- build: terrain and a clean soil cross-section round the edge ----------
+let terrainMesh, houseMesh, trunkMesh, crownA, crownB, homeMarker, skirt, skirtSides;
+const lin = h => { const c = new THREE.Color(h); return [c.r, c.g, c.b]; };
 function buildTerrain(tex) {
   const n = TN, pos = new Float32Array(n * n * 3), uv = new Float32Array(n * n * 2);
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
@@ -89,140 +118,193 @@ function buildTerrain(tex) {
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setIndex(new THREE.BufferAttribute(idx, 1));
   tex.colorSpace = THREE.SRGBColorSpace; tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-  terrainMesh = new THREE.Mesh(g, new THREE.MeshLambertMaterial({map: tex}));
+  terrainMesh = new THREE.Mesh(g, new THREE.MeshLambertMaterial({map: tex})); terrainMesh.receiveShadow = true;
   scene.add(terrainMesh);
-  // earth skirt round the edge so the square reads as a slice of real ground
-  const sk = [], sc = [];
-  const edge = [];
-  for (let i = 0; i < n; i++) edge.push([i, 0]); for (let j = 1; j < n; j++) edge.push([n - 1, j]);
-  for (let i = n - 2; i >= 0; i--) edge.push([i, n - 1]); for (let j = n - 2; j > 0; j--) edge.push([0, j]); edge.push([0, 0]);
-  G._edge = edge;
-  const skg = new THREE.BufferGeometry();
-  skg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(edge.length * 6), 3));
-  const si = []; for (let e = 0; e < edge.length - 1; e++) { const a = e * 2, b = a + 1, c = a + 2, d = a + 3; si.push(a, b, c, b, d, c); }
-  skg.setIndex(si);
-  G._skirt = new THREE.Mesh(skg, new THREE.MeshLambertMaterial({color: 0x6b4a2e, side: THREE.DoubleSide}));
-  scene.add(G._skirt);
+  // cross-section: a grass lip on top, soil below, fading into the haze at the bottom
+  const R = 5, sides = [[], [], [], []];
+  for (let i = 0; i < n; i++) sides[0].push([i, 0]); for (let j = 0; j < n; j++) sides[1].push([n - 1, j]);
+  for (let i = n - 1; i >= 0; i--) sides[2].push([i, n - 1]); for (let j = n - 1; j >= 0; j--) sides[3].push([0, j]);
+  const nrm = [[0, 0, -1], [1, 0, 0], [0, 0, 1], [-1, 0, 0]];
+  const rowCol = [lin('#4f9a35'), lin('#4f9a35'), lin('#a07a52'), lin('#85633f'), lin('#d3e6f2')];
+  const N = 4 * n * R, sp = new Float32Array(N * 3), sc = new Float32Array(N * 3), sn = new Float32Array(N * 3), si = [];
+  sides.forEach((pts, s) => {
+    const base = s * n * R;
+    pts.forEach((pt, k) => { for (let r = 0; r < R; r++) { const v = base + k * R + r; sc.set(rowCol[r], v * 3); sn.set(nrm[s], v * 3); } });
+    for (let k = 0; k < n - 1; k++) for (let r = 0; r < R - 1; r++) { const a = base + k * R + r, b = a + R, c = b + 1, d = a + 1; si.push(a, b, c, a, c, d); }
+  });
+  const sg = new THREE.BufferGeometry();
+  sg.setAttribute('position', new THREE.BufferAttribute(sp, 3)); sg.setAttribute('color', new THREE.BufferAttribute(sc, 3)); sg.setAttribute('normal', new THREE.BufferAttribute(sn, 3)); sg.setIndex(si);
+  skirt = new THREE.Mesh(sg, new THREE.MeshLambertMaterial({vertexColors: true, side: THREE.DoubleSide, emissive: 0x2a2418})); skirt.receiveShadow = true; skirtSides = sides;
+  scene.add(skirt);
 }
 function shapeTerrain() {
   const p = terrainMesh.geometry.attributes.position;
   for (let k = 0; k < TN * TN; k++) p.array[k * 3 + 1] = H0[k] * G.exag;
   p.needsUpdate = true; terrainMesh.geometry.computeVertexNormals(); terrainMesh.geometry.computeBoundingSphere();
-  const sp = G._skirt.geometry.attributes.position; let o = 0;
-  for (const [i, j] of G._edge) { const x = i * TSTEP, z = j * TSTEP, y = hv(i, j); sp.array.set([x, y, z, x, -6, z], o); o += 6; }
-  sp.needsUpdate = true; G._skirt.geometry.computeVertexNormals(); G._skirt.geometry.computeBoundingSphere();
+  const sp = skirt.geometry.attributes.position, R = 5, drops = [0, 0.5, 0.5, 4.5];
+  skirtSides.forEach((pts, s) => {
+    pts.forEach(([i, j], k) => {
+      const x = i * TSTEP, z = j * TSTEP, y = hv(i, j), o = (s * TN + k) * R;
+      for (let r = 0; r < R; r++) sp.array.set([x, r < 4 ? y - drops[r] : -14, z], (o + r) * 3);
+    });
+  });
+  sp.needsUpdate = true; skirt.geometry.computeBoundingSphere(); shadowDirty = true;
 }
 
-// ---------- build: houses (one merged mesh) ----------
-let houseTile = null; const houseTop = [];
-function buildHouseTiles() {   // tile -> house index, for keeping the camera out of houses
+// ---------- build: houses (one merged mesh, real-world sizes) ----------
+const FT = 0.3048, STORY = 2.75, WIN_W = 3 * FT, WIN_H = 4.5 * FT, DOOR_W = 3 * FT, DOOR_H = 7 * FT, SILL = 0.9, PERSON = 1.83;
+const SIDING = ['#E9E4D8', '#A7A9A6', '#C8B79A', '#9DAA8F', '#9FB3C2', '#8E4A3C'];
+const ROOFC = ['#5F6872', '#6B5446', '#6B5446', '#4A4D52', '#5F6872'];   // traced 2D roof class (grey, brown, red, dark, light) -> nearest of the three approved roofs
+const DOORC = ['#2f4a63', '#7a1f1f', '#2e5a3a', '#4b3426', '#1f1f24'];
+const SIDING_L = SIDING.map(lin), ROOF_L = ROOFC.map(lin), DOOR_L = DOORC.map(lin), WHITE = lin('#F7F7F3'), GLASS = lin('#3E5466'), CONC = lin('#B5B2AA');
+const FACE_K = {n: 0.88, e: 0.94, s: 1.0, w: 0.97};   // slight baked tint so north and east faces differ from each other (one sun lights only two faces)
+const hashId = id => { let h = (id * 2654435761) >>> 0; h ^= h >>> 15; h = Math.imul(h, 2246822519) >>> 0; h ^= h >>> 13; return h >>> 0; };
+const mul = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
+let houseTile = null; const houseTop = [], houseRange = [], houseDoor = []; let fadeH = null; const houseFaded = new Set();
+const OFF0 = [[0, 0]], OFFM = [[0, 0], [0.7, 0], [-0.7, 0], [0, 0.7], [0, -0.7]];
+function buildHouseTiles() {   // tile -> house index (camera collision), and which face of each house looks at the nearest street
   houseTile = new Int16Array(NT * NT).fill(-1);
   S.houses.forEach((hs, hi) => {
     const tx0 = Math.round(hs[0] / TM), tz0 = Math.round(hs[1] / TM), tw = Math.round(hs[2] / TM), td = Math.round(hs[3] / TM);
     for (let j = tz0; j < tz0 + td; j++) for (let i = tx0; i < tx0 + tw; i++) if (i >= 0 && j >= 0 && i < NT && j < NT) houseTile[j * NT + i] = hi;
+    const cx = hs[0] + hs[2] / 2, cz = hs[1] + hs[3] / 2; let bd = 1e9, bx = 0, bz = 0;
+    for (const r of S.roads) for (const line of r.line) for (let i = 1; i < line.length; i++) {
+      const a = line[i - 1], b = line[i], dx = b[0] - a[0], dz = b[1] - a[1], l = dx * dx + dz * dz;
+      let t = l ? ((cx - a[0]) * dx + (cz - a[1]) * dz) / l : 0; t = Math.max(0, Math.min(1, t));
+      const px = a[0] + t * dx, pz = a[1] + t * dz, d = Math.hypot(px - cx, pz - cz); if (d < bd) { bd = d; bx = px - cx; bz = pz - cz; }
+    }
+    houseDoor[hi] = Math.abs(bx) / (hs[2] / 2) > Math.abs(bz) / (hs[3] / 2) ? (bx > 0 ? 'e' : 'w') : (bz > 0 ? 's' : 'n');
   });
 }
-function inHouse(x, y, z) { const t = tileAt(x, z); if (t < 0) return false; const h = houseTile[t]; return h >= 0 && y < houseTop[h] + 0.6; }
+function houseAt(x, z) { const t = tileAt(x, z); return t < 0 ? -1 : houseTile[t]; }
+function inHouse(x, y, z, margin) { for (const [ox, oz] of margin ? OFFM : OFF0) { const h = houseAt(x + ox, z + oz); if (h >= 0 && y < houseTop[h] + (margin ? 0.5 : 0.1)) return true; } return false; }
 function buildHouses() {
-  const P = [], C = [];
-  const col = c => [c[0] / 255, c[1] / 255, c[2] / 255];
-  const tri = (a, b, c, k) => { P.push(...a, ...b, ...c); for (let i = 0; i < 3; i++) C.push(...k); };
+  const P = [], C = []; houseRange.length = 0;
+  const tri = (a, b, c, k) => { P.push(...a, ...b, ...c); C.push(...k, ...k, ...k); };
   const quad = (a, b, c, d, k) => { tri(a, b, c, k); tri(a, c, d, k); };
-  const WIN = col([47, 79, 111]), WIN2 = col([143, 193, 227]), DOOR = col([107, 62, 31]);
-  const homeIdx = S.home_house;
+  const box = (x0, x1, y0, y1, z0, z1, k) => {
+    quad([x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], k); quad([x1, y0, z1], [x0, y0, z1], [x0, y1, z1], [x1, y1, z1], k);
+    quad([x0, y0, z1], [x0, y0, z0], [x0, y1, z0], [x0, y1, z1], k); quad([x1, y0, z0], [x1, y0, z1], [x1, y1, z1], [x1, y1, z0], k);
+    quad([x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1], k);
+  };
+  const edgeStrip = (p, q, c, k) => {   // thin darker line just inside a roof edge
+    let e = [q[0] - p[0], q[1] - p[1], q[2] - p[2]]; const el = Math.hypot(...e); e = e.map(v => v / el);
+    const m = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2, (p[2] + q[2]) / 2]; let v = [c[0] - m[0], c[1] - m[1], c[2] - m[2]];
+    const dp = v[0] * e[0] + v[1] * e[1] + v[2] * e[2]; v = [v[0] - e[0] * dp, v[1] - e[1] * dp, v[2] - e[2] * dp]; const vl = Math.hypot(...v); v = v.map(t => t / vl);
+    let n = [e[1] * v[2] - e[2] * v[1], e[2] * v[0] - e[0] * v[2], e[0] * v[1] - e[1] * v[0]]; if (n[1] < 0) n = n.map(t => -t);
+    const W = 0.17, L = 0.03, a = [p[0] + n[0] * L, p[1] + n[1] * L, p[2] + n[2] * L], b = [q[0] + n[0] * L, q[1] + n[1] * L, q[2] + n[2] * L];
+    quad(a, b, [b[0] + v[0] * W, b[1] + v[1] * W, b[2] + v[2] * W], [a[0] + v[0] * W, a[1] + v[1] * W, a[2] + v[2] * W], k);
+  };
+  const slope = (pts, col) => {
+    quad(pts[0], pts[1], pts[2], pts[3], col);
+    const c = [0, 1, 2].map(i => (pts[0][i] + pts[1][i] + pts[2][i] + pts[3][i]) / 4), dk = mul(col, 0.5);
+    for (let i = 0; i < 4; i++) edgeStrip(pts[i], pts[(i + 1) % 4], c, dk);
+  };
   S.houses.forEach((hs, hi) => {
-    const [x0, z0, w, d, wi, ri, ridgeX] = hs, x1 = x0 + w, z1 = z0 + d;
-    const base = Math.min(heightAt(x0, z0), heightAt(x1, z0), heightAt(x0, z1), heightAt(x1, z1));   // sits on its lowest corner
-    const bury = Math.max(heightAt(x0, z0), heightAt(x1, z0), heightAt(x0, z1), heightAt(x1, z1)) - base;
+    const v0 = P.length / 3;
+    const [x0, z0, w, d, , ri, ridgeX, id] = hs, x1 = x0 + w, z1 = z0 + d;
+    const lo = Math.min(heightAt(x0, z0), heightAt(x1, z0), heightAt(x0, z1), heightAt(x1, z1));   // sits on its lowest corner
+    const floor = lo + 0.15, wallTop = floor + STORY, yb = lo - 0.4;
+    const hsh = hashId(id), sid = SIDING_L[hsh % SIDING_L.length], roofC = ROOF_L[ri], doorC = DOOR_L[(hsh >>> 8) % DOOR_L.length], face = houseDoor[hi];
     const span = Math.min(w, d), flat = span > 14 || w * d > 320;
-    const wallTop = base + WALL_H, yb = base - 0.3;
-    const wall = col(WALLS[wi]), roofL = col(ROOFS[ri][0]), roofD = col(ROOFS[ri][1]);
-    // walls
-    quad([x0, yb, z0], [x1, yb, z0], [x1, wallTop, z0], [x0, wallTop, z0], wall);
-    quad([x1, yb, z1], [x0, yb, z1], [x0, wallTop, z1], [x1, wallTop, z1], wall);
-    quad([x0, yb, z1], [x0, yb, z0], [x0, wallTop, z0], [x0, wallTop, z1], wall);
-    quad([x1, yb, z0], [x1, yb, z1], [x1, wallTop, z1], [x1, wallTop, z0], wall);
-    // windows: little dark panes with a light glint, every ~3.5 m on each wall, above any buried part
-    const wy0 = base + Math.max(1.3, bury + 0.6), wy1 = Math.min(wallTop - 0.6, wy0 + 1.2);
-    if (wy1 - wy0 > 0.5) {
-      const side = (ax, az, bx, bz, nx, nz) => {
-        const L = Math.hypot(bx - ax, bz - az), m = Math.floor(L / 3.5); if (m < 1) return;
-        for (let k = 0; k < m; k++) {
-          const t0 = (k + 0.5) / m - 0.9 / L, t1 = (k + 0.5) / m + 0.9 / L, o = 0.04;
-          const p = t => [ax + (bx - ax) * t + nx * o, az + (bz - az) * t + nz * o];
-          const [ux, uz] = p(t0), [vx, vz] = p(t1);
-          quad([ux, wy0, uz], [vx, wy0, vz], [vx, wy1, vz], [ux, wy1, uz], WIN);
-          const gx = ux + (vx - ux) * 0.15, gz = uz + (vz - uz) * 0.15, hx = ux + (vx - ux) * 0.4, hz = uz + (vz - uz) * 0.4;
-          quad([gx + nx * 0.01, wy1 - 0.45, gz + nz * 0.01], [hx + nx * 0.01, wy1 - 0.45, hz + nz * 0.01], [hx + nx * 0.01, wy1 - 0.15, hz + nz * 0.01], [gx + nx * 0.01, wy1 - 0.15, gz + nz * 0.01], WIN2);
+    const wall = (f, ax, az, bx, bz, nx, nz) => {
+      const L = Math.hypot(bx - ax, bz - az), ux = (bx - ax) / L, uz = (bz - az) / L, col = mul(sid, FACE_K[f]), trim = mul(WHITE, FACE_K[f]);
+      quad([ax, yb, az], [bx, yb, bz], [bx, wallTop, bz], [ax, wallTop, az], col);
+      const pt = (s, y, off) => [ax + ux * s + nx * off, y, az + uz * s + nz * off];
+      const rect = (s0, s1, y0, y1, off, k) => quad(pt(s0, y0, off), pt(s1, y0, off), pt(s1, y1, off), pt(s0, y1, off), k);
+      let doorS = null;
+      if (f === face) {   // front door facing the nearest street, on a small stoop if the ground falls away
+        doorS = L / 2; const g0 = heightAt(ax + ux * doorS + nx * 0.15, az + uz * doorS + nz * 0.15), g1 = heightAt(ax + ux * doorS + nx * 1.0, az + uz * doorS + nz * 1.0);
+        const dy = Math.min(floor + 0.45, Math.max(floor, g0));
+        if (dy - Math.min(g0, g1) > 0.15) {
+          const c1 = pt(doorS - 0.8, 0, 0), c2 = pt(doorS + 0.8, 0, 0.9);
+          box(Math.min(c1[0], c2[0]), Math.max(c1[0], c2[0]), Math.min(g0, g1) - 0.2, dy, Math.min(c1[2], c2[2]), Math.max(c1[2], c2[2]), CONC);
         }
-      };
-      side(x0, z0, x1, z0, 0, -1); side(x1, z1, x0, z1, 0, 1); side(x0, z1, x0, z0, -1, 0); side(x1, z0, x1, z1, 1, 0);
-    }
-    // a door on the longer street-ish side (south or east face, lowest ground)
-    { const dy = base + bury * 0, dx = (x0 + x1) / 2; quad([dx - 0.5, dy, z1 + 0.05], [dx + 0.5, dy, z1 + 0.05], [dx + 0.5, dy + 2.1, z1 + 0.05], [dx - 0.5, dy + 2.1, z1 + 0.05], DOOR); }
+        rect(doorS - DOOR_W / 2 - 0.08, doorS + DOOR_W / 2 + 0.08, dy, dy + DOOR_H + 0.08, 0.04, trim);
+        rect(doorS - DOOR_W / 2, doorS + DOOR_W / 2, dy + 0.02, dy + DOOR_H, 0.07, doorC);
+      }
+      const m = Math.floor((L - 1.0) / 2.7);   // clean row: evenly spaced windows, same sill height on every wall
+      for (let k = 0; k < m; k++) {
+        const s = (k + 0.5) / m * L;
+        if (s < WIN_W / 2 + 0.5 || s > L - WIN_W / 2 - 0.5) continue;
+        if (doorS !== null && Math.abs(s - doorS) < DOOR_W / 2 + WIN_W / 2 + 0.45) continue;
+        if (heightAt(ax + ux * s + nx * 0.1, az + uz * s + nz * 0.1) > floor + SILL - 0.2) continue;   // ground is too high on this side
+        const y0 = floor + SILL, y1 = y0 + WIN_H, ym = (y0 + y1) / 2;
+        rect(s - WIN_W / 2 - 0.08, s + WIN_W / 2 + 0.08, y0 - 0.08, y1 + 0.08, 0.04, trim);
+        rect(s - WIN_W / 2, s + WIN_W / 2, y0, y1, 0.07, GLASS);
+        rect(s - 0.025, s + 0.025, y0, y1, 0.09, trim); rect(s - WIN_W / 2, s + WIN_W / 2, ym - 0.025, ym + 0.025, 0.09, trim);
+      }
+    };
+    wall('n', x0, z0, x1, z0, 0, -1); wall('e', x1, z0, x1, z1, 1, 0); wall('s', x1, z1, x0, z1, 0, 1); wall('w', x0, z1, x0, z0, -1, 0);
+    const o = 0.4; let top;
     if (flat) {
-      const t = wallTop + 0.4;
-      quad([x0, wallTop, z0], [x1, wallTop, z0], [x1, t, z0], [x0, t, z0], roofD); quad([x1, wallTop, z1], [x0, wallTop, z1], [x0, t, z1], [x1, t, z1], roofD);
-      quad([x0, wallTop, z1], [x0, wallTop, z0], [x0, t, z0], [x0, t, z1], roofD); quad([x1, wallTop, z0], [x1, wallTop, z1], [x1, t, z1], [x1, t, z0], roofD);
-      quad([x0, t - 0.1, z1], [x1, t - 0.1, z1], [x1, t - 0.1, z0], [x0, t - 0.1, z0], roofL);
+      const t = wallTop + 0.4, ro = 0.15, dk = mul(roofC, 0.75);
+      box(x0 - ro, x1 + ro, wallTop - 0.05, t, z0 - ro, z1 + ro, dk);
+      slope([[x0 - ro, t, z1 + ro], [x1 + ro, t, z1 + ro], [x1 + ro, t, z0 - ro], [x0 - ro, t, z0 - ro]], roofC); top = t;
     } else {
-      const o = 0.35, rise = Math.min(3.6, span * 0.27), ye = wallTop - o * 0.54, yr = wallTop + rise;
+      const rise = Math.min(3.0, span * 0.25), sl = rise / (span / 2), ye = wallTop - o * sl, yr = wallTop + rise; top = yr;
       if (ridgeX) {
         const zm = (z0 + z1) / 2, X0 = x0 - o, X1 = x1 + o;
-        quad([X0, ye, z0 - o], [X1, ye, z0 - o], [X1, yr, zm], [X0, yr, zm], roofL);
-        quad([X1, ye, z1 + o], [X0, ye, z1 + o], [X0, yr, zm], [X1, yr, zm], roofD);
-        tri([x0, wallTop, z0], [x0, wallTop, z1], [x0, yr, zm], wall); tri([x1, wallTop, z1], [x1, wallTop, z0], [x1, yr, zm], wall);
+        slope([[X0, ye, z0 - o], [X1, ye, z0 - o], [X1, yr, zm], [X0, yr, zm]], roofC); slope([[X1, ye, z1 + o], [X0, ye, z1 + o], [X0, yr, zm], [X1, yr, zm]], roofC);
+        tri([x0, wallTop, z1], [x0, wallTop, z0], [x0, yr, zm], mul(sid, FACE_K.w)); tri([x1, wallTop, z0], [x1, wallTop, z1], [x1, yr, zm], mul(sid, FACE_K.e));
       } else {
         const xm = (x0 + x1) / 2, Z0 = z0 - o, Z1 = z1 + o;
-        quad([x0 - o, ye, Z1], [x0 - o, ye, Z0], [xm, yr, Z0], [xm, yr, Z1], roofL);
-        quad([x1 + o, ye, Z0], [x1 + o, ye, Z1], [xm, yr, Z1], [xm, yr, Z0], roofD);
-        tri([x0, wallTop, z0], [x1, wallTop, z0], [xm, yr, z0], wall); tri([x1, wallTop, z1], [x0, wallTop, z1], [xm, yr, z1], wall);
+        slope([[x0 - o, ye, Z1], [x0 - o, ye, Z0], [xm, yr, Z0], [xm, yr, Z1]], roofC); slope([[x1 + o, ye, Z0], [x1 + o, ye, Z1], [xm, yr, Z1], [xm, yr, Z0]], roofC);
+        tri([x0, wallTop, z0], [x1, wallTop, z0], [xm, yr, z0], mul(sid, FACE_K.n)); tri([x1, wallTop, z1], [x0, wallTop, z1], [xm, yr, z1], mul(sid, FACE_K.s));
       }
     }
-    houseTop[hi] = flat ? wallTop + 0.4 : wallTop + Math.min(3.6, span * 0.27);
-    if (hi === homeIdx) G.homeTop = {x: (x0 + x1) / 2, z: (z0 + z1) / 2, y: wallTop + (flat ? 0.4 : Math.min(3.6, span * 0.27))};
+    houseTop[hi] = top; houseRange[hi] = [v0, P.length / 3 - v0];
+    if (hi === S.home_house) G.homeTop = {x: (x0 + x1) / 2, z: (z0 + z1) / 2, y: top};
   });
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
+  fadeH = new THREE.BufferAttribute(new Float32Array(P.length / 3), 1); fadeH.setUsage(THREE.DynamicDrawUsage); g.setAttribute('aFade', fadeH);
   g.computeVertexNormals();
+  for (const hi of houseFaded) { const [s, n] = houseRange[hi]; fadeH.array.fill(1, s, s + n); }
   if (houseMesh) { houseMesh.geometry.dispose(); houseMesh.geometry = g; }
-  else { houseMesh = new THREE.Mesh(g, new THREE.MeshLambertMaterial({vertexColors: true, flatShading: true, side: THREE.DoubleSide})); scene.add(houseMesh); }
+  else {
+    const mat = new THREE.MeshLambertMaterial({vertexColors: true, flatShading: true, side: THREE.DoubleSide}); fadePatch(mat);
+    houseMesh = new THREE.Mesh(g, mat); houseMesh.castShadow = true; houseMesh.receiveShadow = true; scene.add(houseMesh);
+  }
+  G.houseTris = P.length / 9; shadowDirty = true;
   if (homeMarker && G.homeTop) homeMarker.position.set(G.homeTop.x, G.homeTop.y + 3.2, G.homeTop.z);
 }
 
-// ---------- build: trees (instanced) ----------
+// ---------- build: trees (instanced, blocky as before) ----------
 const tmpM = new THREE.Matrix4(), tmpQ = new THREE.Quaternion(), tmpS = new THREE.Vector3(), tmpP = new THREE.Vector3();
+let fadeT = null;
 function buildTrees() {
   const n = S.trees.length;
-  const box = new THREE.BoxGeometry(1, 1, 1); box.translate(0, 0.5, 0);
-  trunkMesh = new THREE.InstancedMesh(box, new THREE.MeshLambertMaterial({color: 0x6b4423}), n);
-  const crownMat = new THREE.MeshLambertMaterial({color: 0xffffff, flatShading: true});
-  crownA = new THREE.InstancedMesh(box, crownMat, n); crownB = new THREE.InstancedMesh(box, crownMat, n);
+  fadeT = new THREE.InstancedBufferAttribute(new Float32Array(n), 1); fadeT.setUsage(THREE.DynamicDrawUsage);
+  const mk = () => { const g = new THREE.BoxGeometry(1, 1, 1); g.translate(0, 0.5, 0); g.setAttribute('aFade', fadeT); return g; };
+  const tm = new THREE.MeshLambertMaterial({color: 0x6b4423}), cm = new THREE.MeshLambertMaterial({color: 0xffffff, flatShading: true}); fadePatch(tm); fadePatch(cm);
+  trunkMesh = new THREE.InstancedMesh(mk(), tm, n); crownA = new THREE.InstancedMesh(mk(), cm, n); crownB = new THREE.InstancedMesh(mk(), cm, n);
   const c = new THREE.Color();
   S.trees.forEach((t, k) => {
     const L = LEAVES[t[3] % 3]; c.setRGB(L[0][0] / 255, L[0][1] / 255, L[0][2] / 255, THREE.SRGBColorSpace); crownA.setColorAt(k, c);
     c.setRGB(L[1][0] / 255, L[1][1] / 255, L[1][2] / 255, THREE.SRGBColorSpace); crownB.setColorAt(k, c);
   });
-  for (const m of [trunkMesh, crownA, crownB]) { m.instanceMatrix.setUsage(THREE.StaticDrawUsage); scene.add(m); }
+  for (const m of [trunkMesh, crownA, crownB]) { m.instanceMatrix.setUsage(THREE.StaticDrawUsage); m.receiveShadow = true; scene.add(m); }
+  crownA.castShadow = crownB.castShadow = true;
   placeTrees();
 }
-const treeInfo = [], treeCells = new Map(), hiddenTrees = new Set();
+const treeInfo = [], treeCells = new Map(), fadedTrees = new Set();
 function cellKey(x, z) { return Math.floor(x / 20) + ',' + Math.floor(z / 20); }
 function placeTrees() {
   const up = new THREE.Vector3(0, 1, 0);
-  hiddenTrees.clear();
   S.trees.forEach((t, k) => {
-    const [x, z, dt, leaf] = t, dia = dt * TM * 0.92, y = heightAt(x, z) - 0.2;
+    const [x, z, dt] = t, dia = dt * TM * 0.92, y = heightAt(x, z) - 0.2;
     const th = 1.3 + dia * 0.28, rot = ((k * 37) % 90) * Math.PI / 180;
     tmpQ.setFromAxisAngle(up, rot);
     tmpM.compose(tmpP.set(x, y, z), tmpQ, tmpS.set(0.32 + dia * 0.05, th + 0.5, 0.32 + dia * 0.05)); trunkMesh.setMatrixAt(k, tmpM);
     tmpM.compose(tmpP.set(x, y + th, z), tmpQ, tmpS.set(dia, dia * 0.62, dia)); crownA.setMatrixAt(k, tmpM);
     tmpM.compose(tmpP.set(x, y + th + dia * 0.62, z), tmpQ, tmpS.set(dia * 0.62, dia * 0.42, dia * 0.62)); crownB.setMatrixAt(k, tmpM);
-    treeInfo[k] = {x, z, r: dia * 0.62, y0: y + th, y1: y + th + dia * 1.04, rot, th, dia, y};
-    if (!treeCells.size || !G._cellsDone) { const ck = cellKey(x, z); if (!treeCells.has(ck)) treeCells.set(ck, []); treeCells.get(ck).push(k); }
+    treeInfo[k] = {x, z, r: dia * 0.55, y0: y + th, y1: y + th + dia * 1.04, y};
+    if (!G._cellsDone) { const ck = cellKey(x, z); if (!treeCells.has(ck)) treeCells.set(ck, []); treeCells.get(ck).push(k); }
   });
   G._cellsDone = true;
   for (const m of [trunkMesh, crownA, crownB]) { m.instanceMatrix.needsUpdate = true; m.computeBoundingSphere(); }
+  shadowDirty = true;
 }
 
 // ---------- the walker (camera-facing billboard from the 2D walk sheet) and the car ----------
@@ -231,25 +313,42 @@ function buildWalker(img) {
   walkTex = img; walkTex.colorSpace = THREE.SRGBColorSpace; walkTex.magFilter = THREE.NearestFilter; walkTex.minFilter = THREE.NearestFilter; walkTex.generateMipmaps = false;
   walkTex.repeat.set(1 / 4, 1 / 5);
   walker = new THREE.Sprite(new THREE.SpriteMaterial({map: walkTex, alphaTest: 0.5, fog: true}));
-  const hgt = 2.3; walker.scale.set(hgt * 32 / 58, hgt, 1); walker.center.set(0.5, 3 / 58);
+  const hgt = 1.95; walker.scale.set(hgt * 32 / 58, hgt, 1); walker.center.set(0.5, 3 / 58);
   scene.add(walker);
   shadow = new THREE.Mesh(new THREE.CircleGeometry(0.42, 12).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({color: 0x000000, transparent: true, opacity: 0.3, depthWrite: false}));
   scene.add(shadow);
 }
 function setFrame(row, frame) { walkTex.offset.set(frame / 4, 1 - (row + 1) / 5); }
-function buildCar() {
-  carGroup = new THREE.Group(); const body = new THREE.Group(); carGroup.add(body);
-  const add = (w, h, d, x, y, z, color) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshLambertMaterial({color, flatShading: true})); m.position.set(x, y, z); body.add(m); return m; };
-  // x = forward. Red hatchback like the 2D car.
-  add(4.4, 0.8, 1.8, 0, 0.75, 0, 0xc4342e);              // body
-  add(2.3, 0.7, 1.6, -0.35, 1.5, 0, 0x963022);            // cabin
-  add(0.05, 0.55, 1.45, 0.82, 1.5, 0, 0x8fc8eb);          // windscreen
-  add(0.05, 0.5, 1.4, -1.51, 1.5, 0, 0x466e96);           // rear window
-  add(2.0, 0.45, 0.05, -0.35, 1.52, 0.81, 0x466e96); add(2.0, 0.45, 0.05, -0.35, 1.52, -0.81, 0x466e96);
-  add(0.06, 0.2, 0.4, 2.21, 0.85, 0.6, 0xfff3b0); add(0.06, 0.2, 0.4, 2.21, 0.85, -0.6, 0xfff3b0);   // headlights
-  add(0.06, 0.2, 0.4, -2.21, 0.85, 0.6, 0xe0262a); add(0.06, 0.2, 0.4, -2.21, 0.85, -0.6, 0xe0262a); // tail lights
-  for (const sx of [1.35, -1.35]) for (const sz of [0.85, -0.85]) add(0.75, 0.75, 0.3, sx, 0.38, sz, 0x1b1b1f);
-  carGroup.visible = false; scene.add(carGroup); G.carGroup = carGroup;
+function buildCar() {   // matches the approved 2D car: two reds with a lighter hood, yellow headlights, #7A1414 taillights, four dark tyres, blue glass, low and long
+  const P = [], C = [];
+  const tri = (a, b, c, k) => { P.push(...a, ...b, ...c); C.push(...k, ...k, ...k); };
+  const quad = (a, b, c, d, k) => { tri(a, b, c, k); tri(a, c, d, k); };
+  const box = (x0, x1, y0, y1, z0, z1, k) => {
+    quad([x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], k); quad([x1, y0, z1], [x0, y0, z1], [x0, y1, z1], [x1, y1, z1], k);
+    quad([x0, y0, z1], [x0, y0, z0], [x0, y1, z0], [x0, y1, z1], k); quad([x1, y0, z0], [x1, y0, z1], [x1, y1, z1], [x1, y1, z0], k);
+    quad([x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1], k); quad([x0, y0, z1], [x1, y0, z1], [x1, y0, z0], [x0, y0, z0], k);
+  };
+  const RED = lin('#C4342E'), RED2 = lin('#962422'), HOOD = lin('#E8685C'), TAIL = lin('#7A1414'), LAMP = lin('#FFD84A'), TYRE = lin('#1c1c20'), GLS = lin('#5B8DBF'), GLS2 = lin('#466E96'), DARK = lin('#2a2c32'), BUMP = lin('#6b6f76'), ROOF = lin('#A82A2C');
+  box(-2.3, 2.3, 0.3, 0.9, -0.86, 0.86, RED);              // body
+  box(-2.3, 2.3, 0.3, 0.5, -0.88, 0.88, RED2);             // darker sills
+  box(0.95, 2.3, 0.9, 1.0, -0.8, 0.8, HOOD);               // lighter hood
+  box(-2.3, -1.4, 0.9, 0.98, -0.8, 0.8, RED);              // boot lid
+  const cab = [[1.05, 0.9], [0.6, 1.46], [-1.1, 1.46], [-1.45, 0.9]], win = [[0.72, 0.98], [0.52, 1.4], [-0.95, 1.4], [-1.25, 0.98]];
+  for (const z of [0.8, -0.8]) {   // cabin sides in dark red with blue side windows
+    quad([cab[0][0], cab[0][1], z], [cab[1][0], cab[1][1], z], [cab[2][0], cab[2][1], z], [cab[3][0], cab[3][1], z], RED2);
+    const zz = z * 1.006; quad([win[0][0], win[0][1], zz], [win[1][0], win[1][1], zz], [win[2][0], win[2][1], zz], [win[3][0], win[3][1], zz], GLS2);
+  }
+  quad([0.6, 1.46, -0.8], [-1.1, 1.46, -0.8], [-1.1, 1.46, 0.8], [0.6, 1.46, 0.8], ROOF);     // roof
+  quad([1.05, 0.9, -0.78], [1.05, 0.9, 0.78], [0.6, 1.46, 0.78], [0.6, 1.46, -0.78], GLS);      // windscreen
+  quad([-1.45, 0.9, 0.78], [-1.45, 0.9, -0.78], [-1.1, 1.46, -0.78], [-1.1, 1.46, 0.78], GLS2); // rear window
+  box(-0.7, -0.64, 1.46, 1.5, -0.7, 0.7, DARK); box(0.0, 0.06, 1.46, 1.5, -0.7, 0.7, DARK);   // roof rack bars
+  for (const z of [0.58, -0.58]) { box(2.3, 2.37, 0.62, 0.84, z - 0.22, z + 0.22, LAMP); box(-2.37, -2.3, 0.62, 0.84, z - 0.22, z + 0.22, TAIL); }
+  box(2.3, 2.34, 0.55, 0.8, -0.2, 0.2, DARK); box(-2.34, -2.3, 0.4, 0.6, -0.5, 0.5, BUMP);
+  for (const x of [1.45, -1.45]) for (const z of [0.93, -0.93]) box(x - 0.4, x + 0.4, 0.0, 0.72, z - 0.14, z + 0.14, TYRE);
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); g.computeVertexNormals();
+  carGroup = new THREE.Group(); const body = new THREE.Mesh(g, new THREE.MeshLambertMaterial({vertexColors: true, flatShading: true, side: THREE.DoubleSide})); body.receiveShadow = true; carGroup.add(body);
+  const blob = new THREE.Mesh(new THREE.PlaneGeometry(5.0, 2.3).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({color: 0x000000, transparent: true, opacity: 0.28, depthWrite: false})); blob.position.y = 0.06; carGroup.add(blob);
+  G.carTris = P.length / 9; carGroup.visible = false; scene.add(carGroup); G.carGroup = carGroup;
 }
 
 // ---------- labels and home marker ----------
@@ -273,58 +372,101 @@ function toggleLabels(on) {
   if (labelGroup) labelGroup.visible = on;
 }
 
-// ---------- camera ----------
-const YAW0 = Math.PI - 0.35, cam = {yaw: YAW0, pitch: 0.55, dist: CAM_DIST[2], target: new THREE.Vector3(), userT: 0};
-function updateCamera(dt) {
-  const p = G.player, want = CAM_DIST[G.camIdx];
-  cam.dist += (want - cam.dist) * Math.min(1, dt * 6);
-  cam.target.set(p.x, p.y + (G.driving ? 1.2 : 1.3), p.z);
-  const cp = Math.cos(cam.pitch);
-  // pull the camera in front of any house between it and Randall
-  let dist = cam.dist;
-  if (cam.dist < 45) for (let r = 1.5; r < cam.dist; r += 0.5) {
-    const qx = p.x - Math.cos(cam.yaw) * cp * r, qz = p.z - Math.sin(cam.yaw) * cp * r, qy = cam.target.y + Math.sin(cam.pitch) * r;
-    if (inHouse(qx, qy, qz)) { dist = Math.max(1.5, r - 0.6); break; }
+// ---------- camera: standard third-person chase camera ----------
+const PITCH0 = 0.65, YAW0 = Math.PI - 0.35;   // 0.65 rad = 37 degrees looking down
+const cam = {yaw: YAW0, yawS: YAW0, pitch: PITCH0, pe: PITCH0, dist: CAM_DIST[2], used: CAM_DIST[2], target: new THREE.Vector3(), userT: 0};
+const angDiff = (a, b) => { let d = b - a; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; };
+function updateCamera(dt, snap) {
+  const p = G.player;
+  cam.dist += (CAM_DIST[G.camIdx] - cam.dist) * (snap ? 1 : Math.min(1, dt * 6));
+  cam.yawS += angDiff(cam.yawS, cam.yaw) * (snap ? 1 : 1 - Math.exp(-dt / 0.2));   // about 0.2 s of lag into turns
+  const ty = p.y + (G.driving ? 0.8 : PERSON / 2);
+  if (snap) cam.target.set(p.x, ty, p.z); else { const k = 1 - Math.exp(-dt / 0.08); cam.target.x += (p.x - cam.target.x) * k; cam.target.y += (ty - cam.target.y) * k; cam.target.z += (p.z - cam.target.z) * k; }
+  const T = cam.target, pos = (pt, d) => [T.x - Math.cos(cam.yawS) * Math.cos(pt) * d, T.y + Math.sin(pt) * d, T.z - Math.sin(cam.yawS) * Math.cos(pt) * d];
+  // never sit inside a house: first lift the camera over it (steeper pitch), and only if that fails pull in
+  let pitch = cam.pitch, dist = cam.dist;
+  if (cam.dist < 60) {
+    let ok = false;
+    for (let pt = cam.pitch; pt <= 1.3; pt += 0.07) { const q = pos(pt, cam.dist); if (!inHouse(q[0], q[1], q[2], true)) { pitch = pt; ok = true; break; } }
+    if (!ok) { pitch = cam.pitch; for (dist = cam.dist; dist > 4; dist -= 0.5) { const q = pos(pitch, dist); if (!inHouse(q[0], q[1], q[2], true)) break; } }
   }
-  cam.used = dist;
-  let cx = p.x - Math.cos(cam.yaw) * cp * dist, cz = p.z - Math.sin(cam.yaw) * cp * dist, cy = cam.target.y + Math.sin(cam.pitch) * dist;
+  if (snap || pitch > cam.pe) cam.pe = pitch; else cam.pe += (pitch - cam.pe) * Math.min(1, dt * 4);
+  if (snap || dist < cam.used) cam.used = dist; else cam.used += (dist - cam.used) * Math.min(1, dt * 5);
+  const u = Math.min(cam.used, cam.dist), q0 = pos(cam.pe, u);
+  let cx = q0[0], cz = q0[2], cy = q0[1];
   const ground = heightAt(Math.max(0, Math.min(SIZE, cx)), Math.max(0, Math.min(SIZE, cz))) + 1.2; if (cy < ground) cy = ground;
-  camera.position.set(cx, cy, cz); camera.lookAt(cam.target);
-  const far = Math.max(1400, cam.dist * 4); scene.fog.near = far * 0.35; scene.fog.far = far; camera.far = far + 400; camera.updateProjectionMatrix();
+  camera.position.set(cx, cy, cz); camera.lookAt(T);
+  camera.near = Math.max(0.4, Math.min(20, cam.dist * 0.05));
+  const near = 40 + cam.dist * 1.2; scene.fog.near = near; scene.fog.far = near + 650; camera.updateProjectionMatrix();
+  sky.position.copy(camera.position);
+  updateFades();
 }
-// trees between the camera and Randall are cut away (their crowns are hidden) so he never vanishes behind a canopy
-const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
-function cutawayTrees() {
-  const a = camera.position, b = cam.target, want = new Set();
-  const minx = Math.min(a.x, b.x) - 8, maxx = Math.max(a.x, b.x) + 8, minz = Math.min(a.z, b.z) - 8, maxz = Math.max(a.z, b.z) + 8;
-  if ((maxx - minx) * (maxz - minz) < 160 * 160) {
+// houses and trees between the camera and Randall fade to 30 percent so he is never hidden and a wall never fills the frame
+// does the camera-to-Randall segment pass through a vertical cylinder (radius R, from ylo to yhi) at this tree?
+function hitTree(ex, ez, dx, dz, dy, ay, umax, R, ylo, yhi) {
+  const qa = dx * dx + dz * dz, qb = 2 * (ex * dx + ez * dz), qc = ex * ex + ez * ez - R * R;
+  let u1, u2;
+  if (qa < 1e-9) { if (qc > 0) return false; u1 = 0; u2 = umax; }
+  else { const disc = qb * qb - 4 * qa * qc; if (disc < 0) return false; const sq = Math.sqrt(disc); u1 = (-qb - sq) / (2 * qa); u2 = (-qb + sq) / (2 * qa); }
+  u1 = Math.max(0, u1); u2 = Math.min(umax, u2); if (u1 > u2) return false;
+  const y1 = ay + u1 * dy, y2 = ay + u2 * dy; return Math.max(y1, y2) >= ylo && Math.min(y1, y2) <= yhi;
+}
+function updateFades() {
+  const a = camera.position, b = cam.target, wantH = new Set(), wantT = new Set();
+  const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, len = Math.hypot(dx, dy, dz);
+  if (len < 90) {
+    const end = Math.max(0, len - 0.8), n = Math.max(1, Math.ceil(end / 0.5));
+    for (let s = 0; s <= n; s++) {
+      const t = s / n * end / len, x = a.x + dx * t, y = a.y + dy * t, z = a.z + dz * t;
+      for (const [ox, oz] of OFFM) { const h = houseAt(x + ox, z + oz); if (h >= 0 && y < houseTop[h] + 0.3) wantH.add(h); }
+    }
+    const minx = Math.min(a.x, b.x) - 8, maxx = Math.max(a.x, b.x) + 8, minz = Math.min(a.z, b.z) - 8, maxz = Math.max(a.z, b.z) + 8, l2 = dx * dx + dz * dz, umax = Math.max(0, len - 0.45) / len;
     for (let cx = Math.floor(minx / 20); cx <= Math.floor(maxx / 20); cx++) for (let cz = Math.floor(minz / 20); cz <= Math.floor(maxz / 20); cz++) {
       const list = treeCells.get(cx + ',' + cz); if (!list) continue;
       for (const k of list) {
-        const t = treeInfo[k], dx = b.x - a.x, dz = b.z - a.z, l = dx * dx + dz * dz;
-        let u = l ? ((t.x - a.x) * dx + (t.z - a.z) * dz) / l : 0; u = Math.max(0, Math.min(1, u));
-        const d = Math.hypot(a.x + u * dx - t.x, a.z + u * dz - t.z), y = a.y + u * (b.y - a.y);
-        if (d < t.r + 0.6 && y > t.y0 - 1.5 && y < t.y1 + 1 && u < 0.97) want.add(k);
+        const t = treeInfo[k], ex = a.x - t.x, ez = a.z - t.z;
+        if (hitTree(ex, ez, dx, dz, dy, a.y, umax, t.r + 0.4, t.y0 - 0.6, t.y1 + 0.5) || hitTree(ex, ez, dx, dz, dy, a.y, umax, 0.6, t.y, t.y0)) wantT.add(k);
       }
     }
   }
-  let changed = false;
-  for (const k of hiddenTrees) if (!want.has(k)) {
-    const t = treeInfo[k]; tmpQ.setFromAxisAngle(new THREE.Vector3(0, 1, 0), t.rot);
-    tmpM.compose(tmpP.set(t.x, t.y + t.th, t.z), tmpQ, tmpS.set(t.dia, t.dia * 0.62, t.dia)); crownA.setMatrixAt(k, tmpM);
-    tmpM.compose(tmpP.set(t.x, t.y + t.th + t.dia * 0.62, t.z), tmpQ, tmpS.set(t.dia * 0.62, t.dia * 0.42, t.dia * 0.62)); crownB.setMatrixAt(k, tmpM);
-    hiddenTrees.delete(k); changed = true;
-  }
-  for (const k of want) if (!hiddenTrees.has(k)) { crownA.setMatrixAt(k, ZERO); crownB.setMatrixAt(k, ZERO); hiddenTrees.add(k); changed = true; }
-  if (changed) { crownA.instanceMatrix.needsUpdate = true; crownB.instanceMatrix.needsUpdate = true; }
-  G.hiddenTrees = hiddenTrees.size;
+  let ch = false;
+  for (const h of houseFaded) if (!wantH.has(h)) { const [s, n] = houseRange[h]; fadeH.array.fill(0, s, s + n); houseFaded.delete(h); ch = true; }
+  for (const h of wantH) if (!houseFaded.has(h)) { const [s, n] = houseRange[h]; fadeH.array.fill(1, s, s + n); houseFaded.add(h); ch = true; }
+  if (ch) fadeH.needsUpdate = true;
+  let ct = false;
+  for (const k of fadedTrees) if (!wantT.has(k)) { fadeT.array[k] = 0; fadedTrees.delete(k); ct = true; }
+  for (const k of wantT) if (!fadedTrees.has(k)) { fadeT.array[k] = 1; fadedTrees.add(k); ct = true; }
+  if (ct) fadeT.needsUpdate = true;
+  G.fadedHouses = houseFaded.size; G.fadedTrees = fadedTrees.size;
 }
+// test hooks: where is Randall on screen, and is anything solid between the camera and him that is not faded
+G.camPitchDeg = () => { const a = camera.position, b = cam.target; return Math.atan2(a.y - b.y, Math.hypot(a.x - b.x, a.z - b.z)) * 180 / Math.PI; };
+G.avatarScreen = () => {
+  const p = G.player, yf = v => (1 - v.y) / 2, f = new THREE.Vector3(p.x, p.y, p.z).project(camera), h = new THREE.Vector3(p.x, p.y + PERSON, p.z).project(camera);
+  return {feet: yf(f), head: yf(h), frac: yf(f) - yf(h), centre: (yf(f) + yf(h)) / 2};
+};
+G.audit = (x, z, yaw, idx) => {
+  const p = G.player; p.x = x; p.z = z; p.y = heightAt(x, z); cam.yaw = cam.yawS = yaw; if (idx !== undefined) { G.camIdx = idx; cam.dist = cam.used = CAM_DIST[idx]; } cam.pitch = PITCH0;
+  updateCamera(0, true); camera.updateMatrixWorld();
+  const a = camera.position, b = cam.target, len = a.distanceTo(b); let bad = 0, badT = 0;
+  for (let s = 0; s <= len / 0.25; s++) {   // strict check, no margin: any house volume on the line that is not faded
+    const t = Math.min(1, s * 0.25 / len), px = a.x + (b.x - a.x) * t, py = a.y + (b.y - a.y) * t, pz = a.z + (b.z - a.z) * t;
+    const h = houseAt(px, pz); if (h >= 0 && py < houseTop[h] && !houseFaded.has(h) && t < 0.97) bad++;
+  }
+  for (const [k, t] of treeInfo.entries()) {
+    if (Math.abs(t.x - x) > 40 || Math.abs(t.z - z) > 40) continue;
+    for (let s = 0; s <= len / 0.25; s++) { const u = Math.min(1, s * 0.25 / len); if (u > 0.95) break; const px = a.x + (b.x - a.x) * u, py = a.y + (b.y - a.y) * u, pz = a.z + (b.z - a.z) * u;
+      if (Math.hypot(px - t.x, pz - t.z) < t.r * 0.9 && py > t.y0 && py < t.y1 && !fadedTrees.has(k)) { badT++; break; } }
+  }
+  const insideHouse = inHouse(a.x, a.y, a.z, false);
+  return {unfaded_house_samples: bad, unfaded_trees: badT, camera_inside_house: insideHouse, inside_unfaded: insideHouse && !houseFaded.has(houseAt(a.x, a.z)), dist_used: +cam.used.toFixed(2), ...G.avatarScreen()};
+};
 function zoom(d) { G.camIdx = Math.max(0, Math.min(CAM_DIST.length - 1, G.camIdx + d)); updateZoomButtons(); }
 function updateZoomButtons() {
   $('bOut').disabled = G.camIdx === CAM_DIST.length - 1; $('bIn').disabled = G.camIdx === 0;
   $('bOut').setAttribute('aria-disabled', String($('bOut').disabled)); $('bIn').setAttribute('aria-disabled', String($('bIn').disabled));
 }
-function resetView() { cam.pitch = 0.55; cam.yaw = G.driving ? G.car.h : YAW0; G.camIdx = G.driving ? 3 : 2; updateZoomButtons(); }
+function resetView() { cam.pitch = PITCH0; cam.yaw = G.driving ? G.car.h : YAW0; G.camIdx = G.driving ? 3 : 2; updateZoomButtons(); }
 G.cam = cam; G.zoom = zoom;
 
 // ---------- input ----------
@@ -387,10 +529,10 @@ $('b2d').addEventListener('touchstart', e => { e.preventDefault(); location.href
 
 // ---------- toggles ----------
 function setExag(k) {
-  G.exag = k; const b = $('bExag'); b.textContent = k === 1 ? 'Height x1' : 'Height x2'; b.classList.toggle('on', k === 2); b.setAttribute('aria-pressed', String(k === 2));
-  b.setAttribute('aria-label', k === 1 ? 'True height. Tap to exaggerate height times 2' : 'Height exaggerated times 2. Tap for true height');
+  G.exag = k; const b = $('bExag'); b.textContent = k === 1 ? 'Relief x1' : 'Relief x2'; b.classList.toggle('on', k === 2); b.setAttribute('aria-pressed', String(k === 2));
+  b.setAttribute('aria-label', k === 1 ? 'True relief. Tap to exaggerate relief times 2' : 'Relief exaggerated times 2. Tap for true relief');
   shapeTerrain(); buildHouses(); placeTrees(); placeLabels(); G.player.y = heightAt(G.player.x, G.player.z);
-  toast(k === 2 ? 'Height exaggerated x2 (not true scale)' : 'True height (x1)');
+  toast(k === 2 ? 'Relief exaggerated x2 (not true scale)' : 'True relief (x1)');
 }
 G.setExag = setExag; G.toggleLabels = toggleLabels;
 
@@ -431,10 +573,9 @@ function inputDir() {
   if (G.keys.l) ix -= 1; if (G.keys.r) ix += 1; if (G.keys.u) iy -= 1; if (G.keys.d) iy += 1;
   const m = Math.hypot(ix, iy); if (m < 0.01) return null;
   ix /= m; iy /= m;
-  const fx = Math.cos(cam.yaw), fz = Math.sin(cam.yaw);   // camera forward on the ground
+  const fx = Math.cos(cam.yawS), fz = Math.sin(cam.yawS);   // camera forward on the ground
   return {x: fx * -iy + -fz * ix, z: fz * -iy + fx * ix, sx: ix, sy: iy};
 }
-const angDiff = (a, b) => { let d = b - a; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; };
 function update(dt) {
   const p = G.player, d = inputDir();
   if (G.driving) {
@@ -512,7 +653,7 @@ function updateHud() {
   if (performance.now() > toastT) $('dialog').classList.add('hidden');
   if (performance.now() - hudT < 200) return; hudT = performance.now();
   const p = G.player, e = elevM(p.x, p.z); p.elevFt = ft(e);
-  $('elev').textContent = 'Elevation ' + Math.round(ft(e)).toLocaleString() + ' ft' + (G.exag === 2 ? ' (height x2)' : '');
+  $('elev').textContent = 'Elevation ' + Math.round(ft(e)).toLocaleString() + ' ft' + (G.exag === 2 ? ' (relief x2)' : '');
   const r = nearestRoad(p.x, p.z); $('where').textContent = r.name && r.m < 40 ? r.name : '';
 }
 
@@ -521,7 +662,7 @@ function layout() {
   const W = innerWidth, H = innerHeight, s = Math.min(W, H);
   const padS = Math.round(Math.max(112, Math.min(170, s * 0.3))), btn = Math.round(Math.max(46, Math.min(58, s * 0.11))), big = Math.round(Math.max(64, Math.min(96, s * 0.17)));
   const R = document.documentElement.style; R.setProperty('--pad', padS + 'px'); R.setProperty('--btn', btn + 'px'); R.setProperty('--big', big + 'px');
-  renderer.setSize(W, H, false); camera.aspect = W / H; camera.updateProjectionMatrix();
+  renderer.setSize(W, H, false); camera.aspect = W / H; camera.setViewOffset(W, H, 0, -Math.round(H * 0.10), W, H);   // Randall sits about 60 percent down the screen
   const b = $('bCar'), padR = 16 + padS, lookL = W - (16 + btn * 2 + 8 + 22) - big, half = 62;
   if ((W / 2 - half) > padR + 14 && (W / 2 + half) < lookL - 14) {
     b.style.left = '50%'; b.style.right = 'auto'; b.style.width = ''; b.style.minWidth = ''; b.style.transform = ''; b.style.bottom = 'calc(env(safe-area-inset-bottom) + 34px)'; b.classList.remove('docked');
@@ -547,11 +688,11 @@ function loop(t) {
   const raw = (t - last) / 1000, dt = Math.min(0.1, raw); last = t;
   try {
     const c0 = performance.now();
-    update(dt); renderActors(); updateCamera(dt); cutawayTrees(); updateHud(); renderer.render(scene, camera);
+    update(dt); renderActors(); updateCamera(dt); updateShadow(); updateHud(); renderer.render(scene, camera);
     G.cpu.push(performance.now() - c0); if (G.cpu.length > 600) G.cpu.shift();
     G.frames.push(raw * 1000); if (G.frames.length > 600) G.frames.shift();
     adaptQuality(raw * 1000);
-    G.tris = renderer.info.render.triangles; G.calls = renderer.info.render.calls;
+    G.tris = renderer.info.render.triangles; G.calls = renderer.info.render.calls; G.trisMax = Math.max(G.trisMax || 0, G.tris);
   } catch (e) { G.errors.push(String(e && e.stack || e)); throw e; }
   requestAnimationFrame(loop);
 }
@@ -561,13 +702,13 @@ Promise.all([getJSON('data/scene.json'), loadTex('data/ground.png'), loadTex('..
   S = G.scene = sc; SIZE = sc.meta.size_m; TM = sc.meta.tile_m; NT = sc.meta.tiles; TN = sc.terrain.n; TSTEP = sc.terrain.step;
   H0 = new Float32Array(sc.terrain.cm.length); for (let k = 0; k < H0.length; k++) H0[k] = sc.terrain.cm[k] / 100;
   grid = sc.grid; solid = sc.solid;
-  buildTerrain(ground); shapeTerrain(); buildHouseTiles(); buildTrees(); buildWalker(sheet); buildCar();
+  buildTerrain(ground); shapeTerrain(); buildHouseTiles(); G.houseDoor = houseDoor; buildTrees(); buildWalker(sheet); buildCar(); terrainMesh.receiveShadow = true;
   homeMarker = new THREE.Mesh(new THREE.OctahedronGeometry(1.1, 0), new THREE.MeshLambertMaterial({color: 0xf2b544, emissive: 0x7a4a00, flatShading: true}));
   scene.add(homeMarker); buildHouses();
   const p = G.player; p.x = sc.start[0]; p.z = sc.start[1]; p.y = heightAt(p.x, p.z);
   const st = new URLSearchParams(location.search);   // test and share hooks: ?x=..&z=..
   if (st.get('x')) { p.x = +st.get('x'); p.z = +st.get('z'); p.y = heightAt(p.x, p.z); }
-  layout(); updateZoomButtons(); updateCamera(1);
+  layout(); updateZoomButtons(); updateCamera(1, true); updateShadow();
   $('loadMsg').classList.add('hidden');
   G.ready = true; toast('Area 1 in 3D. Real ground height from USGS lidar. Drag to look around.', 4000);
   requestAnimationFrame(loop);
