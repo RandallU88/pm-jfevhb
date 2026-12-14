@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="format-detection" content="telephone=no">
+<meta name="robots" content="noindex, nofollow">
+<title>Area 1 Zombie Test - Massillon Pixel Walk</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports": {"three": "../3d/vendor/three.module.min.js"}}</script>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="hud">
+  <div id="hpBox"><div id="hpBar"><div id="hpFill"></div></div><span id="hpTxt">100</span></div>
+  <div id="wave">Wave 1 of 3</div>
+  <div id="gunBox"><span id="gunName">Pistol</span> <span id="ammo">12 / &infin;</span></div>
+</div>
+<div id="reticle"><i></i><i></i><i></i><i></i><b></b></div>
+<div id="hitmark"></div>
+<div id="hurt"></div>
+<div id="toast" class="hidden"></div>
+<div id="stick" aria-label="Move"><div id="knob"></div></div>
+<button id="bFire" aria-label="Fire">FIRE</button>
+<button id="bReload" aria-label="Reload">Reload</button>
+<button id="bSwitch" aria-label="Switch gun">Switch</button>
+<button id="bPause" aria-label="Pause">II</button>
+<button id="bMute" aria-label="Mute sound">Sound</button>
+
+<div id="start" class="overlay">
+  <div class="panel scroll">
+    <h1>Area 1 Zombie Test</h1>
+    <p class="sub">A few zombies are coming down Phillips Road. Stop all 8 in three waves. You can go inside your house and four neighbor houses for ammo and health.</p>
+    <div class="legend">
+      <div><h2>Controller</h2>
+        <ul><li><b>Left stick or D-pad</b> move</li><li><b>Right stick</b> aim and turn</li><li><b>RT or R2</b> fire (B also fires)</li><li><b>LT or L2</b> aim closer</li><li><b>X</b> reload</li><li><b>Y, LB, RB</b> switch gun</li><li><b>A</b> jump</li><li><b>Start</b> pause</li></ul>
+        <p id="padStatus" class="pad">8BitDo: pair it in iPad Bluetooth settings (X-input or Switch mode), then press any button.</p></div>
+      <div><h2>Touch</h2>
+        <ul><li><b>Left stick</b> move</li><li><b>Drag anywhere</b> aim and turn</li><li><b>FIRE</b> hold to shoot</li><li><b>Reload</b> and <b>Switch</b> buttons</li><li>Aim help locks onto the nearest zombie in front</li></ul></div>
+      <div><h2>Keyboard</h2>
+        <ul><li><b>WASD</b> move</li><li><b>Mouse</b> aim (click to lock)</li><li><b>Click or F</b> fire</li><li><b>Right mouse or Shift</b> aim closer</li><li><b>R</b> reload, <b>Q E 1 2 3</b> guns</li><li><b>Space</b> jump, <b>Esc or P</b> pause</li></ul></div>
+    </div>
+    <button id="bStart" class="big">Start</button>
+    <p class="note">Test version. Room layouts inside the houses are made up, since real floor plans are not public.</p>
+    <a class="back" href="../3d/">Back to the 3D walkaround</a>
+  </div>
+</div>
+<div id="pause" class="overlay hidden">
+  <div class="panel"><h1>Paused</h1>
+    <button id="bResume" class="big">Resume</button>
+    <button id="bRestart2" class="mid">Restart</button>
+    <a class="back" href="../3d/">Back to the 3D walkaround</a></div>
+</div>
+<div id="end" class="overlay hidden">
+  <div class="panel"><h1 id="endTitle">Game over</h1><p id="endText" class="sub"></p>
+    <button id="bRestart" class="big">Play again</button>
+    <a class="back" href="../3d/">Back to the 3D walkaround</a></div>
+</div>
+<div id="loadMsg">Loading Area 1...</div>
+<div id="draft">DRAFT</div>
+<script type="module" src="game.js"></script>
+</body>
+</html>
