@@ -290,7 +290,15 @@ function layoutCarButton() {   // small pill at bottom centre; raised above the 
   const s = Math.min(W, H), pad = Math.round(Math.max(112, Math.min(170, s * 0.3))), btn = Math.round(Math.max(46, Math.min(58, s * 0.11))), big = Math.round(Math.max(64, Math.min(96, s * 0.17)));
   const padR = 16 + pad, lookL = W - (16 + btn * 2 + 8 + 22) - big, half = 62;
   const fits = (W / 2 - half) > padR + 14 && (W / 2 + half) < lookL - 14;
-  b.style.bottom = fits ? 'calc(env(safe-area-inset-bottom) + 34px)' : 'calc(env(safe-area-inset-bottom) + ' + (16 + Math.max(big + 4, pad) + 14) + 'px)';
+  if (fits) {   // wide screens: bottom centre
+    b.style.left = '50%'; b.style.right = 'auto'; b.style.width = ''; b.style.minWidth = ''; b.style.transform = '';
+    b.style.bottom = 'calc(env(safe-area-inset-bottom) + 34px)'; b.classList.remove('docked');
+  } else {      // narrow screens (iPhone portrait): right-aligned over the button cluster, same width, 12 px above it
+    const cw = btn * 2 + 8, ch = btn * 2 + 8;
+    b.style.left = 'auto'; b.style.right = 'calc(env(safe-area-inset-right) + 16px)'; b.style.width = cw + 'px'; b.style.minWidth = '0';
+    b.style.transform = 'none';
+    b.style.bottom = 'calc(env(safe-area-inset-bottom) + ' + (16 + ch + 12) + 'px)'; b.classList.add('docked');
+  }
 }
 function resize() {
   dpr = Math.min(window.devicePixelRatio || 1, 3); W = innerWidth; H = innerHeight;
