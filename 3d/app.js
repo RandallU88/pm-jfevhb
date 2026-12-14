@@ -435,7 +435,11 @@ function updateFades() {
   scanBlockers(cam.target, 0.8, wantH, wantT);
   if (G.driving && G.car) {   // the car is longer than Randall: also check the car's centre and both ends, so a canopy over the car fades too
     const c = G.car, fx = Math.cos(c.h) * 1.9, fz = Math.sin(c.h) * 1.9;
-    for (const k of [0, 1, -1]) scanBlockers(new THREE.Vector3(c.x + fx * k, heightAt(c.x + fx * k, c.z + fz * k) + 1.0, c.z + fz * k), 0.3, wantH, wantT);
+    const lx = -Math.sin(c.h), lz = Math.cos(c.h);   // across the car, out to the tyre edges, so a canopy beside the car that overlaps it on screen fades too
+    for (const k of [0, 1, -1]) for (const m of [0, 1.0, -1.0]) {
+      const px = c.x + fx * k + lx * m, pz = c.z + fz * k + lz * m;
+      for (const hy of [1.0, 0.45]) scanBlockers(new THREE.Vector3(px, heightAt(px, pz) + hy, pz), 0.3, wantH, wantT);
+    }
   }
   let ch = false;
   for (const h of houseFaded) if (!wantH.has(h)) { const [s, n] = houseRange[h]; fadeH.array.fill(0, s, s + n); houseFaded.delete(h); ch = true; }
