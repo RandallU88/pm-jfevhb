@@ -141,7 +141,7 @@ const SIDING = ['#E9E4D8', '#A7A9A6', '#C8B79A', '#9DAA8F', '#9FB3C2', '#8E4A3C'
 const ROOFC = ['#5F6872', '#6B5446', '#6B5446', '#4A4D52', '#5F6872'];
 const DOORC = ['#2f4a63', '#7a1f1f', '#2e5a3a', '#4b3426', '#1f1f24'];
 const SIDING_L = SIDING.map(lin), ROOF_L = ROOFC.map(lin), DOOR_L = DOORC.map(lin), WHITE = lin('#F7F7F3'), GLASS = lin('#3E5466'), CONC = lin('#B5B2AA');
-const CREAM = lin('#EFE6D2'), WOOD = lin('#B08452'), WOOD2 = lin('#8A5A33'), RUG = lin('#B8574A'), COUCH = lin('#4F7F8F'), COUCH2 = lin('#3F6A78'), DARK = lin('#2A2C32');
+const DOORWOOD = lin('#8A5A3B'), DOORWOOD2 = lin('#A06E4A'), CREAM = lin('#EFE6D2'), WOOD = lin('#B08452'), WOOD2 = lin('#8A5A33'), RUG = lin('#B8574A'), COUCH = lin('#4F7F8F'), COUCH2 = lin('#3F6A78'), DARK = lin('#2A2C32');
 const BED = lin('#E9E4D8'), BLANKET = lin('#5B7FC4'), COUNTER = lin('#D8D2C4'), COUNTER2 = lin('#6B5446');
 const FACE_K = {n: 0.88, e: 0.94, s: 1.0, w: 0.97};
 const DWE = 1.3, DHE = 2.15;   // walk-in door opening: 1.3 m wide (wider than a real 3 ft door so the game is easy to steer), 2.15 m tall
@@ -390,8 +390,8 @@ function buildEnterable(hi) {
   furn(U - T - 0.5, U - T - 0.1, 1.6, Math.min(3.0, Df - 0.8), 0.6, DARK);                                // TV stand
   solidBox(base, U - T - 0.36, U - T - 0.26, 1.75, Math.min(2.85, Df - 0.95), floor + 0.6, floor + 1.3, lin('#15161a'));
   // open front door panel, swung inward against the wall
-  solidBox(base, mid - DWE / 2, mid - DWE / 2 + 0.06, T, T + 0.95, floor, floor + 2.05, doorC);
-  collide(mid - DWE / 2, mid - DWE / 2 + 0.06, T, T + 0.95, 2);
+  solidBox(base, mid - DWE / 2, mid - DWE / 2 + 0.12, T, T + 0.95, floor, floor + 2.05, DOORWOOD, DOORWOOD2);   // wood #8A5A3B, 12 cm thick
+  collide(mid - DWE / 2, mid - DWE / 2 + 0.12, T, T + 0.95, 2);
   const pick = [];
   if (split) {
     const bl1 = two ? mid - Th : U - T;   // back-left room (bedroom) runs from T to bl1
@@ -476,7 +476,7 @@ function buildWalker(img) {
 function setFrame(row, frame) { walkTex.offset.set(frame / 4, 1 - (row + 1) / 5); }
 
 // ---------- zombies: low-poly cartoon, pooled ----------
-const ZSKIN = ['#8FBF6A', '#7FAE5E', '#9CC47A', '#86B98A'], ZSHIRT = ['#7A4E8F', '#A05A2C', '#3E6D9C', '#8C8C3A', '#6B6B6B', '#B04848'], ZPANTS = ['#3A4660', '#4B3B2B', '#2F4F3F'];
+const ZSKIN = ['#7FA65A'], ZSHIRT = ['#6A3D8F'], ZPANTS = ['#3A4660', '#4B3B2B', '#2F4F3F'];
 const gLeg = new THREE.BoxGeometry(0.19, 0.82, 0.21).translate(0, -0.41, 0), gArm = new THREE.BoxGeometry(0.14, 0.66, 0.14).translate(0, -0.33, 0);
 const gTorso = new THREE.BoxGeometry(0.56, 0.68, 0.3).translate(0, 0.34, 0), gHead = new THREE.BoxGeometry(0.38, 0.38, 0.36).translate(0, 0.19, 0);
 const gEye = new THREE.BoxGeometry(0.08, 0.06, 0.02), gMouth = new THREE.BoxGeometry(0.18, 0.04, 0.02), gHair = new THREE.BoxGeometry(0.4, 0.08, 0.38);
@@ -650,6 +650,13 @@ const _v = new THREE.Vector3();
 function updateFades() {
   const wantH = new Set(), wantT = new Set();
   scanBlockers(_v.set(P.x, P.y + PERSON / 2, P.z), 0.8, wantH, wantT);
+  // canopies: also check across Randall's width (and a little ahead and behind), and across the targeted zombie, so a canopy that
+  // overlaps either of them on screen fades to 30 percent even when the centre line misses it
+  const wantHT = new Set(), lx = -Math.sin(cam.yawS), lz = Math.cos(cam.yawS), fx = Math.cos(cam.yawS), fz = Math.sin(cam.yawS);
+  const targets = [[P.x, P.y, 0.6, P.z]];
+  const lz_ = Z.lock >= 0 ? zombies[Z.lock] : null; if (lz_ && lz_.alive) targets.push([lz_.x, lz_.y, 0.6, lz_.z]);
+  for (const [tx, ty, w, tz] of targets) for (const m of [-w, -w / 2, w / 2, w]) for (const k of [-0.3, 0, 0.3]) for (const hy of [0.5, 1.1, 1.75])
+    scanBlockers(_v.set(tx + lx * m + fx * k, ty + hy, tz + lz * m + fz * k), 0.3, wantHT, wantT);
   for (const h of houseFaded) if (!wantH.has(h)) { setHouseFade(h, 0); houseFaded.delete(h); }
   for (const h of wantH) if (!houseFaded.has(h)) { setHouseFade(h, 1); houseFaded.add(h); }
   let ct = false;
