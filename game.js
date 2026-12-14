@@ -75,8 +75,8 @@ function init(entry) {
   labels = []; buildLabels();
   const p = G.player; let best = null;
   if (entry && entry.driving) {          // drove across the edge: keep driving if the road continues
-    best = nearestCarSpot(entry.x, entry.y, 8 * T);
-    if (best) { G.car = {x: best[0], y: best[1], dir: entry.dir}; G.driving = true; }
+    best = nearestCarSpot(entry.x, entry.y, 8 * T, entry.dir);
+    if (best) { G.car = {x: best[0], y: best[1], dir: best[2]}; G.driving = true; }
     else { G.driving = false; G.car = null; best = freeSpot(entry.x, entry.y); }
   } else if (entry) {
     G.driving = false; best = freeSpot(entry.x, entry.y); G.car = null;
@@ -89,13 +89,13 @@ function init(entry) {
           if (!best && !blocked(home.x + dx + 6, home.y + dy + 6)) best = [home.x + dx + 6, home.y + dy + 6];
     } else {      // other areas: on the road nearest the middle, else the nearest free spot
       const c = nearestCarSpot(WORLD / 2, WORLD / 2, WORLD / 2);
-      best = c ? sideOfRoad(c[0], c[1]) || c : freeSpot(WORLD / 2, WORLD / 2);
+      best = c ? sideOfRoad(c[0], c[1], c[2]) || c : freeSpot(WORLD / 2, WORLD / 2);
     }
   }
   if (!best) best = [WORLD / 2, WORLD / 2];
   p.x = best[0]; p.y = best[1];
   if (!G.car) {   // park the car on the nearest road
-    const c = nearestCarSpot(p.x, p.y, 12 * T); if (c) G.car = {x: c[0], y: c[1], dir: 'right'};
+    const c = nearestCarSpot(p.x, p.y, 12 * T); if (c) G.car = {x: c[0], y: c[1], dir: c[2]};
   }
   try { localStorage.setItem('pixelwalk_area', String(curArea.n)); } catch (e) {}
   $('areaName').textContent = 'Area ' + curArea.n + ': ' + curArea.name;
@@ -120,35 +120,50 @@ function isRoadAt(px, py) {
   if (tx < 0 || ty < 0 || tx >= N || ty >= N) return false;
   const c = grid.charCodeAt(ty * N + tx); return (c === 49 || c === 58) && solid[ty * N + tx] === 0;   // road or bridge
 }
-function carBlocked(x, y) {
-  if (x < 14 || y < 14 || x > WORLD - 14 || y > WORLD - 14) return true;
-  for (const [dx, dy] of [[0, 0], [-11, -11], [11, -11], [-11, 11], [11, 11], [0, -14], [0, 14], [-14, 0], [14, 0]])
-    if (!isRoadAt(x + dx, y + dy)) return true;
+const CAR_HL = 34, CAR_HW = 16;   // half length / half width of the road footprint (the sprite is 76 x 36 px)
+const vert = d => d === 'up' || d === 'down';
+function carBlocked(x, y, dir) {
+  dir = dir || (G.car && G.car.dir) || 'right';
+  const hx = vert(dir) ? CAR_HW : CAR_HL, hy = vert(dir) ? CAR_HL : CAR_HW;
+  if (x < 4 || y < 4 || x > WORLD - 4 || y > WORLD - 4) return true;
+  for (let i = -2; i <= 2; i++) for (let j = -1; j <= 1; j++)   // 15 points over the footprint, edges and corners included
+    if (!isRoadAt(x + hx * i / 2, y + hy * j)) return true;
   return false;
 }
+function carFit(x, y, dir) {   // nearest spot (within 16 px) where the car fits with this heading, else null
+  if (!carBlocked(x, y, dir)) return [x, y];
+  for (let r = 2; r <= 16; r += 2)
+    for (const [dx, dy] of [[r, 0], [-r, 0], [0, r], [0, -r], [r, r], [-r, r], [r, -r], [-r, -r]])
+      if (!carBlocked(x + dx, y + dy, dir)) return [x + dx, y + dy];
+  return null;
+}
 function carRoomy(x, y) {
-  for (const [dx, dy] of [[-24, 0], [24, 0], [0, -24], [0, 24]]) if (!isRoadAt(x + dx, y + dy)) return false;
+  for (const [dx, dy] of [[-40, 0], [40, 0], [0, -40], [0, 40]]) if (!isRoadAt(x + dx, y + dy)) return false;
   return true;
 }
-function nearestCarSpot(x, y, maxR) {
+function nearestCarSpot(x, y, maxR, pref) {   // returns [x, y, dir]; dir is a heading where the car fits
   let best = null, bd = 1e18;
   const t0x = Math.floor(x / T), t0y = Math.floor(y / T), R = Math.ceil(maxR / T);
+  const dirs = vert(pref) ? ['up', 'right'] : ['right', 'up'];
   for (let ty = Math.max(0, t0y - R); ty <= Math.min(N - 1, t0y + R); ty++)
     for (let tx = Math.max(0, t0x - R); tx <= Math.min(N - 1, t0x + R); tx++) {
       const cx = tx * T + T / 2, cy = ty * T + T / 2, d = (cx - x) ** 2 + (cy - y) ** 2;
-      if (d > maxR * maxR || carBlocked(cx, cy)) continue;
+      if (d > maxR * maxR) continue;
+      const dr = dirs.find(q => !carBlocked(cx, cy, q)); if (!dr) continue;
       const dd = Math.sqrt(d) + (carRoomy(cx, cy) ? 0 : 48);   // prefer a spot with room around it (middle of the road)
-      if (dd < bd) { bd = dd; best = [cx, cy]; }
+      if (dd < bd) { bd = dd; best = [cx, cy, pref && vert(pref) === vert(dr) ? pref : dr]; }
     }
   return best;
 }
-function sideOfRoad(x, y) {   // a walkable spot next to the car, off the road if possible
+function sideOfRoad(x, y, dir) {   // a walkable spot next to the car, off the road if possible
   let best = null, bd = 1e18;
-  for (let r = 16; r <= 80; r += 4)
+  const v = vert(dir || (G.car && G.car.dir));
+  for (let r = 16; r <= 90; r += 4)
     for (let k = 0; k < 16; k++) {
       const a = k * Math.PI / 8, px = x + Math.cos(a) * r, py = y + Math.sin(a) * r;
       if (blocked(px, py)) continue;
-      const d = r + (isRoadAt(px, py) ? 60 : 0);
+      const under = Math.abs(px - x) < (v ? 22 : 40) && Math.abs(py - y) < (v ? 40 : 22);   // not on top of the car
+      const d = r + (isRoadAt(px, py) ? 60 : 0) + (under ? 120 : 0);
       if (d < bd) { bd = d; best = [px, py]; }
     }
   return best;
@@ -157,7 +172,7 @@ function carAction() {
   if (G.mapOpen || G.pickerOpen || G.loading) return;
   const p = G.player;
   if (G.driving) {
-    const s2 = sideOfRoad(p.x, p.y) || freeSpot(p.x, p.y);
+    const s2 = sideOfRoad(p.x, p.y, p.dir) || freeSpot(p.x, p.y);
     G.car = {x: p.x, y: p.y, dir: G.car ? G.car.dir : 'right'}; G.driving = false;
     if (s2) { p.x = s2[0]; p.y = s2[1]; }
     p.dir = 'down'; toast('Parked. Tap CAR to drive again.');
@@ -165,7 +180,7 @@ function carAction() {
     if (!(G.car && Math.hypot(G.car.x - p.x, G.car.y - (p.y - 10)) < 4 * T)) {   // car far away: call it to the nearest road
       const c = nearestCarSpot(p.x, p.y, 7 * T);
       if (!c) { toast('Walk to a road to get in the car.'); return; }
-      G.car = {x: c[0], y: c[1], dir: G.car ? G.car.dir : 'right'};
+      G.car = {x: c[0], y: c[1], dir: c[2]};
     }
     p.x = G.car.x; p.y = G.car.y; G.driving = true;
   }
@@ -270,14 +285,12 @@ function zoom(d) { G.zoomIdx = Math.max(0, Math.min(ZOOM_DIV.length - 1, G.zoomI
 
 // ---------- layout ----------
 let dpr = 1, W = 0, H = 0, S = 2;
-function layoutCarButton() {   // bottom centre, raised above the control row when the screen is too narrow
+function layoutCarButton() {   // small pill at bottom centre; raised above the control row when the screen is too narrow
   const b = $('bCar'); if (!b) return;
-  const s = Math.min(W, H), car = Math.round(Math.max(68, Math.min(90, s * 0.16)));
-  document.documentElement.style.setProperty('--car', car + 'px');
-  const padR = 12 + Math.round(Math.max(112, Math.min(170, s * 0.3))), btn = Math.round(Math.max(46, Math.min(58, s * 0.11))), big = Math.round(Math.max(64, Math.min(96, s * 0.17)));
-  const lookL = W - (12 + btn * 2 + 18) - big;
-  const fits = (W / 2 - car / 2) > padR + 8 && (W / 2 + car / 2) < lookL - 8;
-  b.style.bottom = fits ? 'calc(env(safe-area-inset-bottom) + 22px)' : 'calc(env(safe-area-inset-bottom) + ' + (Math.max(big, padR - 12) + 26) + 'px)';
+  const s = Math.min(W, H), pad = Math.round(Math.max(112, Math.min(170, s * 0.3))), btn = Math.round(Math.max(46, Math.min(58, s * 0.11))), big = Math.round(Math.max(64, Math.min(96, s * 0.17)));
+  const padR = 16 + pad, lookL = W - (16 + btn * 2 + 8 + 22) - big, half = 62;
+  const fits = (W / 2 - half) > padR + 14 && (W / 2 + half) < lookL - 14;
+  b.style.bottom = fits ? 'calc(env(safe-area-inset-bottom) + 34px)' : 'calc(env(safe-area-inset-bottom) + ' + (16 + Math.max(big + 4, pad) + 14) + 'px)';
 }
 function resize() {
   dpr = Math.min(window.devicePixelRatio || 1, 3); W = innerWidth; H = innerHeight;
@@ -316,15 +329,28 @@ function update(dt) {
   const m = Math.hypot(mx, my), p = G.player;
   if (G.loading) return;
   if (m > 0.05) {
-    mx /= m; my /= m; const drv = G.driving, sp = (drv ? CAR_SPEED : SPEED) * dt, bad = drv ? carBlocked : blocked;
-    const nx = p.x + mx * sp, ny = p.y + my * sp;
-    if (!bad(nx, p.y)) p.x = nx; else if (drv && Math.abs(mx) > 0.5) { for (const o of [3, -3, 6, -6]) if (!bad(nx, p.y + o)) { p.x = nx; p.y += o; break; } }
-    if (!bad(p.x, ny)) p.y = ny; else if (drv && Math.abs(my) > 0.5) { for (const o of [3, -3, 6, -6]) if (!bad(p.x + o, ny)) { p.y = ny; p.x += o; break; } }
-    p.dir = Math.abs(mx) > Math.abs(my) + 0.01 ? (mx > 0 ? 'right' : 'left') : (my > 0 ? 'down' : 'up');
-    if (drv) { G.car.x = p.x; G.car.y = p.y; G.car.dir = p.dir; }
+    mx /= m; my /= m; const drv = G.driving, sp = (drv ? CAR_SPEED : SPEED) * dt;
+    const nd = Math.abs(mx) > Math.abs(my) + 0.01 ? (mx > 0 ? 'right' : 'left') : (my > 0 ? 'down' : 'up');
+    if (drv) {
+      let d = nd;
+      if (vert(d) !== vert(p.dir)) {   // turning: the car only turns where its new footprint fits on the road
+        const fit = carFit(p.x, p.y, d);
+        if (fit) { p.x = fit[0]; p.y = fit[1]; } else d = p.dir;
+      }
+      p.dir = d;
+      const nx = p.x + mx * sp, ny = p.y + my * sp;
+      if (!carBlocked(nx, p.y, d)) p.x = nx; else if (Math.abs(mx) > 0.5) { for (const o of [3, -3, 6, -6]) if (!carBlocked(nx, p.y + o, d)) { p.x = nx; p.y += o; break; } }
+      if (!carBlocked(p.x, ny, d)) p.y = ny; else if (Math.abs(my) > 0.5) { for (const o of [3, -3, 6, -6]) if (!carBlocked(p.x + o, ny, d)) { p.y = ny; p.x += o; break; } }
+      G.car.x = p.x; G.car.y = p.y; G.car.dir = d;
+    } else {
+      const nx = p.x + mx * sp, ny = p.y + my * sp;
+      if (!blocked(nx, p.y)) p.x = nx;
+      if (!blocked(p.x, ny)) p.y = ny;
+      p.dir = nd;
+    }
     p.t += dt; p.moving = true;
     // pushing against the edge of the area for a moment loads the neighbouring area
-    const lim = drv ? 26 : 12, side = mx > 0.5 && p.x > WORLD - lim ? 'e' : mx < -0.5 && p.x < lim ? 'w' : my < -0.5 && p.y < lim + 6 ? 'n' : my > 0.5 && p.y > WORLD - lim ? 's' : '';
+    const lim = drv ? 42 : 12, side = mx > 0.5 && p.x > WORLD - lim ? 'e' : mx < -0.5 && p.x < lim ? 'w' : my < -0.5 && p.y < lim + 6 ? 'n' : my > 0.5 && p.y > WORLD - lim ? 's' : '';
     if (side) { if (side !== edgeSide) { edgeSide = side; edgeT = 0; } edgeT += dt; if (edgeT > 0.35) { edgeT = -5; crossEdge(side); } }
     else { edgeSide = ''; edgeT = 0; }
   } else { p.moving = false; p.t += dt; edgeSide = ''; edgeT = 0; }
@@ -440,10 +466,10 @@ function drawPin(x, y, kind) {   // little pixel flag on a post
   ctx.fillStyle = '#f2b544'; ctx.fillRect(x + 5, y - 20, 3, 3);
   ctx.fillStyle = 'rgba(0,0,0,.3)'; ctx.fillRect(x - 3, y, 8, 2);
 }
-function drawCar(x, y, dir, cx, cy) {
-  const k = {up: 0, right: 1, down: 2, left: 3}[dir] || 0;
-  ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.fillRect(Math.round(x - cx) - (k % 2 ? 22 : 10), Math.round(y - cy) - (k % 2 ? 8 : 20), k % 2 ? 46 : 22, k % 2 ? 20 : 44);
-  ctx.drawImage(carImg, k * 48, 0, 48, 48, Math.round(x - 24 - cx), Math.round(y - 24 - cy), 48, 48);
+function drawCar(x, y, dir, cx, cy) {   // 88 px frames, car body 76 x 36 px
+  const k = {up: 0, right: 1, down: 2, left: 3}[dir] || 0, v = k % 2 === 0, X = Math.round(x - cx), Y = Math.round(y - cy);
+  ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.fillRect(X - (v ? 17 : 37) + 2, Y - (v ? 37 : 17) + 3, v ? 38 : 78, v ? 78 : 38);
+  ctx.drawImage(carImg, k * 88, 0, 88, 88, X - 44, Y - 44, 88, 88);
 }
 function drawPlayer(p, cx, cy) { if (G.driving && G.car) drawCar(p.x, p.y, G.car.dir, cx, cy); else drawWalker(p, cx, cy); }
 function drawWalker(p, cx, cy) {
@@ -487,7 +513,7 @@ function drawLotLabels(c, toX, toY, scale, fpx, avoid, vw, vh) {
 const HOME_ADDR = '879 Phillips Rd NE';
 function domRects() {   // on-screen controls the labels must stay clear of
   const out = [];
-  for (const id of ['pad', 'btns', 'bLook', 'hud', 'dialog']) {
+  for (const id of ['pad', 'btns', 'bLook', 'bCar', 'bAreas', 'hud', 'dialog']) {
     const e = $(id); if (!e || getComputedStyle(e).display === 'none') continue;
     const r = e.getBoundingClientRect(); if (r.width) out.push([r.left - 4, r.top - 4, r.right + 4, r.bottom + 4]);
   }
