@@ -1,0 +1,28 @@
+{
+ "frame_w": 32,
+ "frame_h": 58,
+ "anchor": "bottom-center, feet on row 55",
+ "rows": {
+  "idle": {
+   "row": 0,
+   "frames": 2
+  },
+  "walk_down": {
+   "row": 1,
+   "frames": 4
+  },
+  "walk_up": {
+   "row": 2,
+   "frames": 4
+  },
+  "walk_left": {
+   "row": 3,
+   "frames": 4
+  },
+  "walk_right": {
+   "row": 4,
+   "frames": 4
+  }
+ },
+ "source": "Drawn from comics/model_sheets/randall/turnaround.jpg colour callouts"
+}

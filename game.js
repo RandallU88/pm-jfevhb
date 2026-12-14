@@ -1,20 +1,23 @@
-// Phillips Road Pixel Walk: a 16 px tile pixel world of the real quarter mile around 879 Phillips Rd NE, Massillon, OH.
-// The layout comes from real data (see README). 1 tile = 1.5 m, north is up. Style and controls follow Reindeer Rescue's overworld.
+// Massillon Pixel Walk: 16 px tile pixel worlds of real quarter-mile areas of Massillon, OH. Area 1 is the square
+// around 879 Phillips Rd NE. The layout comes from real data (see README). 1 tile = 1.5 m, north is up.
+// One area is loaded at a time (data/a/<dir>/); walking or driving off an edge loads the neighbouring area.
 (function () {
 'use strict';
 const SPEED = 82;                 // game px per second, same as Reindeer Rescue's overworld
-const SPR_SCALE = 0.75;           // Logan drawn at 3/4 size, as in the overworld
+const SPR_SCALE = 0.75;           // walker sprite drawn at 3/4 size, as in the overworld
+const CAR_SPEED = 250;            // game px per second in the car (about 3x walking)
 const ZOOM_DIV = [400, 300, 210]; // short side of the screen shows about this many game px
 const $ = (id) => document.getElementById(id);
 const view = $('view'), vctx = view.getContext('2d');
 const buf = document.createElement('canvas'), ctx = buf.getContext('2d');
 const G = window.__game = {ready: false, errors: [], keys: {}, pad: {x: 0, y: 0}, zoomIdx: 1, lots: false, mapOpen: false,
-  player: {x: 0, y: 0, dir: 'down', t: 0, moving: false}, cam: {x: 0, y: 0}};
-let P, M, markers = [], chunks = [], treesImg, logan, grid, solid, N, T, WORLD, k16, labels = [], sortedTrees;
+  player: {x: 0, y: 0, dir: 'down', t: 0, moving: false}, cam: {x: 0, y: 0}, driving: false, car: null, pickerOpen: false, loading: false};
+let P, M, markers = [], chunks = [], treesImg, walker, grid, solid, N, T, WORLD, k16, labels = [], sortedTrees;
+let AREAS = [], CITYMETA = null, MK = {markers: []}, carImg = null, cityImg = null, curArea = null, looping = false;
 
 // ---------- block Safari zoom, scroll and callouts ----------
 ['gesturestart', 'gesturechange', 'gestureend'].forEach(t => document.addEventListener(t, e => e.preventDefault(), {passive: false}));
-document.addEventListener('touchmove', e => e.preventDefault(), {passive: false});
+document.addEventListener('touchmove', e => { if (!(e.target.closest && e.target.closest('#areaList'))) e.preventDefault(); }, {passive: false});
 document.addEventListener('dblclick', e => e.preventDefault(), {passive: false});
 let lastTouchEnd = 0;
 document.addEventListener('touchend', e => { const n = Date.now(); if (n - lastTouchEnd < 350) e.preventDefault(); lastTouchEnd = n; }, {passive: false});
@@ -24,18 +27,31 @@ window.addEventListener('error', e => G.errors.push(String(e.message)));
 // ---------- loading ----------
 const loadImg = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('image ' + src)); i.src = src; });
 const getJSON = u => fetch(u).then(r => { if (!r.ok) throw new Error(u + ' ' + r.status); return r.json(); });
-Promise.all([getJSON('data/pixel.json'), getJSON('data/map.json'), getJSON('data/markers.json'), loadImg('data/trees.png'), loadImg('img/logan_sheet.png')])
-  .then(([p, m, mk, ti, lg]) => {
-    P = p; M = m; treesImg = ti; N = P.tiles; T = P.tile_px; WORLD = N * T; k16 = T / P.img_px_per_tile;
-    const loads = [];
-    for (let j = 0; j < P.chunks; j++) for (let i = 0; i < P.chunks; i++)
-      loads.push(loadImg(`data/chunks/g_${i}_${j}.png`).then(im => { chunks.push({i, j, im}); }));
-    logan = scaleSheet(lg);
-    return Promise.all(loads).then(() => init(mk));
+Promise.all([getJSON('data/areas.json'), getJSON('data/markers.json'), loadImg('data/trees.png'), loadImg('img/randall_sheet.png'), loadImg('img/car_sheet.png')])
+  .then(([ar, mk, ti, rs, car]) => {
+    AREAS = ar.areas; CITYMETA = ar.city; MK = mk; treesImg = ti; walker = scaleSheet(rs); carImg = car;
+    buildPicker();
+    let last = 1; try { last = +localStorage.getItem('pixelwalk_area') || 1; } catch (e) {}
+    const a = AREAS.find(q => q.n === last) || AREAS[0];
+    return loadArea(a.n, null);
   })
   .catch(e => { $('where').textContent = 'Could not load the map: ' + e.message; G.errors.push(String(e)); });
 
-function scaleSheet(img) {   // nearest-neighbour 3/4 copy of Logan's sheet (32x58 frames)
+// load one area (only its own files) and place the player: beside home, at an entry edge, or near the middle
+function loadArea(n, entry) {
+  const a = AREAS.find(q => q.n === n); if (!a) return Promise.resolve();
+  G.loading = true; $('loadMsg').textContent = 'Loading Area ' + a.n + ': ' + a.name + '...'; $('loadMsg').classList.remove('hidden');
+  const base = 'data/a/' + a.dir + '/';
+  return Promise.all([getJSON(base + 'pixel.json'), getJSON(base + 'map.json')]).then(([p, m]) => {
+    const ch = [], loads = [];
+    for (let j = 0; j < p.chunks; j++) for (let i = 0; i < p.chunks; i++)
+      loads.push(loadImg(base + `chunks/g_${i}_${j}.png`).then(im => { ch.push({i, j, im}); }));
+    return Promise.all(loads).then(() => { P = p; M = m; chunks = ch; curArea = a; ovImg = null; init(entry); });
+  }).catch(e => { G.errors.push(String(e)); toast('Could not load Area ' + n); })
+    .finally(() => { G.loading = false; $('loadMsg').classList.add('hidden'); });
+}
+
+function scaleSheet(img) {   // nearest-neighbour 3/4 copy of the walker sheet (32x58 frames)
   const c = document.createElement('canvas'); c.width = Math.round(img.width * SPR_SCALE); c.height = Math.round(img.height * SPR_SCALE);
   const k = c.getContext('2d'); k.imageSmoothingEnabled = false; k.drawImage(img, 0, 0, c.width, c.height); return c;
 }
@@ -45,27 +61,139 @@ function lonLatToGame(lon, lat) {
   return imgToGame(a.ax[0] * dl + a.ax[1] * dt + a.ax[2], a.ay[0] * dl + a.ay[1] * dt + a.ay[2]);
 }
 
-function init(mk) {
+function init(entry) {
+  N = P.tiles; T = P.tile_px; WORLD = N * T; k16 = T / P.img_px_per_tile;
   grid = P.grid; solid = new Uint8Array(N * N);
   for (let i = 0; i < N * N; i++) solid[i] = P.solid.charCodeAt(i) === 49 ? 1 : 0;
-  for (const m of (mk.markers || [])) {
+  markers = [];
+  for (const m of (MK.markers || [])) {
     const [x, y] = lonLatToGame(m.lon, m.lat);
     if (x < 0 || y < 0 || x > WORLD || y > WORLD) continue;
     markers.push(Object.assign({}, m, {x, y}));
   }
   sortedTrees = P.trees.map(t => ({cx: t[0], cy: t[1], si: t[2], li: t[3], key: (t[4] + 1) * T})).sort((a, b) => a.key - b.key);
-  buildLabels();
-  // start beside the home marker: nearest free spot, looking east toward Phillips Rd first
-  const home = markers.find(q => q.start) || {x: WORLD / 2, y: WORLD / 2};
-  let best = null;
-  for (let r = 0; r < 400 && !best; r += 4)
-    for (const [dx, dy] of [[r, 0], [r, r / 2], [r, -r / 2], [0, r], [-r, 0], [0, -r]])
-      if (!best && !blocked(home.x + dx + 6, home.y + dy + 6)) best = [home.x + dx + 6, home.y + dy + 6];
-  G.player.x = best[0]; G.player.y = best[1];
+  labels = []; buildLabels();
+  const p = G.player; let best = null;
+  if (entry && entry.driving) {          // drove across the edge: keep driving if the road continues
+    best = nearestCarSpot(entry.x, entry.y, 8 * T);
+    if (best) { G.car = {x: best[0], y: best[1], dir: entry.dir}; G.driving = true; }
+    else { G.driving = false; G.car = null; best = freeSpot(entry.x, entry.y); }
+  } else if (entry) {
+    G.driving = false; best = freeSpot(entry.x, entry.y); G.car = null;
+  } else {
+    G.driving = false; G.car = null;
+    const home = markers.find(q => q.start);
+    if (home) {   // start beside the home marker: nearest free spot, looking east toward Phillips Rd first
+      for (let r = 0; r < 400 && !best; r += 4)
+        for (const [dx, dy] of [[r, 0], [r, r / 2], [r, -r / 2], [0, r], [-r, 0], [0, -r]])
+          if (!best && !blocked(home.x + dx + 6, home.y + dy + 6)) best = [home.x + dx + 6, home.y + dy + 6];
+    } else {      // other areas: on the road nearest the middle, else the nearest free spot
+      const c = nearestCarSpot(WORLD / 2, WORLD / 2, WORLD / 2);
+      best = c ? sideOfRoad(c[0], c[1]) || c : freeSpot(WORLD / 2, WORLD / 2);
+    }
+  }
+  if (!best) best = [WORLD / 2, WORLD / 2];
+  p.x = best[0]; p.y = best[1];
+  if (!G.car) {   // park the car on the nearest road
+    const c = nearestCarSpot(p.x, p.y, 12 * T); if (c) G.car = {x: c[0], y: c[1], dir: 'right'};
+  }
+  try { localStorage.setItem('pixelwalk_area', String(curArea.n)); } catch (e) {}
+  $('areaName').textContent = 'Area ' + curArea.n + ': ' + curArea.name;
+  $('mapTitle').textContent = 'Area ' + curArea.n + ': ' + curArea.name + ', Massillon';
   resize(); G.cam.x = camTarget().x; G.cam.y = camTarget().y;
-  G.parcels = M.parcels; G.k16 = k16; G.world = WORLD; G.isSolid = (x, y) => blocked(x, y);
-  G.ready = true; requestAnimationFrame(loop);
+  G.parcels = M.parcels; G.k16 = k16; G.world = WORLD; G.isSolid = (x, y) => blocked(x, y); G.isRoad = isRoadAt; G.carBlocked = carBlocked; G.nearestCarSpot = nearestCarSpot; G.area = curArea.n; G.areaName = curArea.name;
+  edgeT = 0; hudT = 0;
+  G.ready = true; if (!looping) { looping = true; requestAnimationFrame(loop); }
 }
+function freeSpot(x, y) {
+  for (let r = 0; r < WORLD; r += (r < 600 ? 4 : 12))
+    for (let k = 0; k < 32; k++) {
+      const a = k * Math.PI / 16, px = x + Math.cos(a) * r, py = y + Math.sin(a) * r;
+      if (!blocked(px, py)) return [px, py];
+      if (r === 0) break;
+    }
+  return null;
+}
+// ---------- car: drives on road tiles only ----------
+function isRoadAt(px, py) {
+  const tx = Math.floor(px / T), ty = Math.floor(py / T);
+  if (tx < 0 || ty < 0 || tx >= N || ty >= N) return false;
+  const c = grid.charCodeAt(ty * N + tx); return (c === 49 || c === 58) && solid[ty * N + tx] === 0;   // road or bridge
+}
+function carBlocked(x, y) {
+  if (x < 14 || y < 14 || x > WORLD - 14 || y > WORLD - 14) return true;
+  for (const [dx, dy] of [[0, 0], [-11, -11], [11, -11], [-11, 11], [11, 11], [0, -14], [0, 14], [-14, 0], [14, 0]])
+    if (!isRoadAt(x + dx, y + dy)) return true;
+  return false;
+}
+function carRoomy(x, y) {
+  for (const [dx, dy] of [[-24, 0], [24, 0], [0, -24], [0, 24]]) if (!isRoadAt(x + dx, y + dy)) return false;
+  return true;
+}
+function nearestCarSpot(x, y, maxR) {
+  let best = null, bd = 1e18;
+  const t0x = Math.floor(x / T), t0y = Math.floor(y / T), R = Math.ceil(maxR / T);
+  for (let ty = Math.max(0, t0y - R); ty <= Math.min(N - 1, t0y + R); ty++)
+    for (let tx = Math.max(0, t0x - R); tx <= Math.min(N - 1, t0x + R); tx++) {
+      const cx = tx * T + T / 2, cy = ty * T + T / 2, d = (cx - x) ** 2 + (cy - y) ** 2;
+      if (d > maxR * maxR || carBlocked(cx, cy)) continue;
+      const dd = Math.sqrt(d) + (carRoomy(cx, cy) ? 0 : 48);   // prefer a spot with room around it (middle of the road)
+      if (dd < bd) { bd = dd; best = [cx, cy]; }
+    }
+  return best;
+}
+function sideOfRoad(x, y) {   // a walkable spot next to the car, off the road if possible
+  let best = null, bd = 1e18;
+  for (let r = 16; r <= 80; r += 4)
+    for (let k = 0; k < 16; k++) {
+      const a = k * Math.PI / 8, px = x + Math.cos(a) * r, py = y + Math.sin(a) * r;
+      if (blocked(px, py)) continue;
+      const d = r + (isRoadAt(px, py) ? 60 : 0);
+      if (d < bd) { bd = d; best = [px, py]; }
+    }
+  return best;
+}
+function carAction() {
+  if (G.mapOpen || G.pickerOpen || G.loading) return;
+  const p = G.player;
+  if (G.driving) {
+    const s2 = sideOfRoad(p.x, p.y) || freeSpot(p.x, p.y);
+    G.car = {x: p.x, y: p.y, dir: G.car ? G.car.dir : 'right'}; G.driving = false;
+    if (s2) { p.x = s2[0]; p.y = s2[1]; }
+    p.dir = 'down'; toast('Parked. Tap CAR to drive again.');
+  } else {
+    if (!(G.car && Math.hypot(G.car.x - p.x, G.car.y - (p.y - 10)) < 4 * T)) {   // car far away: call it to the nearest road
+      const c = nearestCarSpot(p.x, p.y, 7 * T);
+      if (!c) { toast('Walk to a road to get in the car.'); return; }
+      G.car = {x: c[0], y: c[1], dir: G.car ? G.car.dir : 'right'};
+    }
+    p.x = G.car.x; p.y = G.car.y; G.driving = true;
+  }
+  updateCarButton();
+}
+G.carAction = carAction;
+function updateCarButton() {
+  const b = $('bCar'); b.textContent = G.driving ? 'EXIT' : 'CAR'; b.classList.toggle('on', G.driving);
+}
+// ---------- moving between areas ----------
+let edgeT = 0, edgeSide = '';
+function neighbour(side) {
+  if (!curArea) return null;
+  const di = side === 'e' ? 1 : side === 'w' ? -1 : 0, dj = side === 'n' ? 1 : side === 's' ? -1 : 0;
+  return AREAS.find(q => q.i === curArea.i + di && q.j === curArea.j + dj) || null;
+}
+function crossEdge(side) {
+  const nb = neighbour(side), p = G.player;
+  if (!nb) { toast('This is the edge of the Massillon map.'); return; }
+  const m = G.driving ? 20 : 10;
+  const entry = {x: side === 'e' ? m : side === 'w' ? WORLD - m : p.x, y: side === 'n' ? WORLD - m : side === 's' ? m + 10 : p.y,
+                 driving: G.driving, dir: G.car ? G.car.dir : 'right'};
+  toast('Area ' + nb.n + ': ' + nb.name);
+  loadArea(nb.n, entry);
+}
+G.crossEdge = crossEdge; G.neighbour = neighbour;
+let toastT = 0;
+function toast(msg) { const d = $('dialog'); d.textContent = msg; d.classList.remove('hidden'); dialogUntil = performance.now() + 2200; hudT = performance.now(); }
 
 const pretty = s => (s || '').toLowerCase().replace(/\b\w/g, c => c.toUpperCase()).replace(/ Ne$/, ' NE').replace(/(\d+)(St|Nd|Rd|Th)\b/gi, (m, n, s) => n + s.toLowerCase());
 function buildLabels() {
@@ -94,7 +222,7 @@ function blocked(x, y) {   // feet hitbox, same shape as Reindeer Rescue (x-5..x
 const KEYMAP = {ArrowUp: 'u', KeyW: 'u', ArrowDown: 'd', KeyS: 'd', ArrowLeft: 'l', KeyA: 'l', ArrowRight: 'r', KeyD: 'r'};
 addEventListener('keydown', e => {
   if (KEYMAP[e.code]) { G.keys[KEYMAP[e.code]] = true; e.preventDefault(); }
-  if (e.code === 'KeyM' || e.code === 'Escape' || e.code === 'KeyP') toggleMap();
+  if (e.code === 'KeyM' || e.code === 'Escape' || e.code === 'KeyP') { if (G.pickerOpen) openPicker(false); else toggleMap(); }
   if (e.code === 'Space' || e.code === 'Enter' || e.code === 'KeyE') look();
   if (e.code === 'Equal') zoom(1); if (e.code === 'Minus') zoom(-1);
 });
@@ -128,10 +256,29 @@ tapButton($('bIn'), () => zoom(1));
 tapButton($('bOut'), () => zoom(-1));
 tapButton($('bLines'), () => { G.lots = !G.lots; $('bLines').classList.toggle('on', G.lots); });
 tapButton($('bLook'), () => look());
+tapButton($('bAreas'), () => openPicker(true));
+tapButton($('pkClose'), () => openPicker(false));
+(function () {   // big tactile car button: presses down while touched
+  const b = $('bCar');
+  b.addEventListener('touchstart', e => { e.preventDefault(); b.classList.add('press'); try { navigator.vibrate && navigator.vibrate(12); } catch (x) {} carAction(); }, {passive: false});
+  b.addEventListener('touchend', () => b.classList.remove('press')); b.addEventListener('touchcancel', () => b.classList.remove('press'));
+  b.addEventListener('mousedown', () => b.classList.add('press')); b.addEventListener('mouseup', () => b.classList.remove('press'));
+  b.addEventListener('click', carAction);
+})();
+addEventListener('keydown', e => { if (e.code === 'KeyC') carAction(); if (e.code === 'KeyG') openPicker(!G.pickerOpen); });
 function zoom(d) { G.zoomIdx = Math.max(0, Math.min(ZOOM_DIV.length - 1, G.zoomIdx + d)); resize(); }
 
 // ---------- layout ----------
 let dpr = 1, W = 0, H = 0, S = 2;
+function layoutCarButton() {   // bottom centre, raised above the control row when the screen is too narrow
+  const b = $('bCar'); if (!b) return;
+  const s = Math.min(W, H), car = Math.round(Math.max(68, Math.min(90, s * 0.16)));
+  document.documentElement.style.setProperty('--car', car + 'px');
+  const padR = 12 + Math.round(Math.max(112, Math.min(170, s * 0.3))), btn = Math.round(Math.max(46, Math.min(58, s * 0.11))), big = Math.round(Math.max(64, Math.min(96, s * 0.17)));
+  const lookL = W - (12 + btn * 2 + 18) - big;
+  const fits = (W / 2 - car / 2) > padR + 8 && (W / 2 + car / 2) < lookL - 8;
+  b.style.bottom = fits ? 'calc(env(safe-area-inset-bottom) + 22px)' : 'calc(env(safe-area-inset-bottom) + ' + (Math.max(big, padR - 12) + 26) + 'px)';
+}
 function resize() {
   dpr = Math.min(window.devicePixelRatio || 1, 3); W = innerWidth; H = innerHeight;
   view.width = Math.round(W * dpr); view.height = Math.round(H * dpr);
@@ -143,6 +290,8 @@ function resize() {
   document.documentElement.style.setProperty('--big', Math.round(Math.max(64, Math.min(96, s * 0.17))) + 'px');
   G.view = {S, bw: buf.width, bh: buf.height};
   if (G.mapOpen) drawMap();
+  if (G.pickerOpen) drawCity();
+  layoutCarButton();
 }
 addEventListener('resize', resize);
 addEventListener('orientationchange', () => setTimeout(resize, 200));
@@ -151,7 +300,7 @@ addEventListener('orientationchange', () => setTimeout(resize, 200));
 let last = performance.now();
 function loop(t) {
   const dt = Math.min(0.05, (t - last) / 1000); last = t;
-  try { if (!G.mapOpen) update(dt); render(); } catch (e) { G.errors.push(String(e)); throw e; }
+  try { if (!G.mapOpen && !G.pickerOpen) update(dt); render(); } catch (e) { G.errors.push(String(e)); throw e; }
   requestAnimationFrame(loop);
 }
 function camTarget() {
@@ -165,13 +314,20 @@ function update(dt) {
   let mx = G.pad.x, my = G.pad.y;
   if (G.keys.l) mx -= 1; if (G.keys.r) mx += 1; if (G.keys.u) my -= 1; if (G.keys.d) my += 1;
   const m = Math.hypot(mx, my), p = G.player;
+  if (G.loading) return;
   if (m > 0.05) {
-    mx /= m; my /= m; const sp = SPEED * dt;
+    mx /= m; my /= m; const drv = G.driving, sp = (drv ? CAR_SPEED : SPEED) * dt, bad = drv ? carBlocked : blocked;
     const nx = p.x + mx * sp, ny = p.y + my * sp;
-    if (!blocked(nx, p.y)) p.x = nx; if (!blocked(p.x, ny)) p.y = ny;
+    if (!bad(nx, p.y)) p.x = nx; else if (drv && Math.abs(mx) > 0.5) { for (const o of [3, -3, 6, -6]) if (!bad(nx, p.y + o)) { p.x = nx; p.y += o; break; } }
+    if (!bad(p.x, ny)) p.y = ny; else if (drv && Math.abs(my) > 0.5) { for (const o of [3, -3, 6, -6]) if (!bad(p.x + o, ny)) { p.y = ny; p.x += o; break; } }
     p.dir = Math.abs(mx) > Math.abs(my) + 0.01 ? (mx > 0 ? 'right' : 'left') : (my > 0 ? 'down' : 'up');
+    if (drv) { G.car.x = p.x; G.car.y = p.y; G.car.dir = p.dir; }
     p.t += dt; p.moving = true;
-  } else { p.moving = false; p.t += dt; }
+    // pushing against the edge of the area for a moment loads the neighbouring area
+    const lim = drv ? 26 : 12, side = mx > 0.5 && p.x > WORLD - lim ? 'e' : mx < -0.5 && p.x < lim ? 'w' : my < -0.5 && p.y < lim + 6 ? 'n' : my > 0.5 && p.y > WORLD - lim ? 's' : '';
+    if (side) { if (side !== edgeSide) { edgeSide = side; edgeT = 0; } edgeT += dt; if (edgeT > 0.35) { edgeT = -5; crossEdge(side); } }
+    else { edgeSide = ''; edgeT = 0; }
+  } else { p.moving = false; p.t += dt; edgeSide = ''; edgeT = 0; }
   const tg = camTarget(), f = 1 - Math.pow(0.0004, dt);
   G.cam.x += (tg.x - G.cam.x) * f; G.cam.y += (tg.y - G.cam.y) * f;
   updateHud();
@@ -188,6 +344,8 @@ function nearestRoad(x, y) {
 function nearMarker() { const p = G.player; let n = null; for (const mk of markers) if (Math.hypot(mk.x - p.x, mk.y - p.y) < 6 * T) n = mk; return n; }
 let hudT = 0, dialogUntil = 0;
 function updateHud() {
+  document.body.classList.toggle('menu', G.mapOpen || G.pickerOpen);
+  updateCarButton();
   if (performance.now() - hudT < 200) return; hudT = performance.now();
   const p = G.player, r = nearestRoad(p.x, p.y);
   $('where').textContent = (r.m < 7 ? 'On ' : 'Near ') + r.name;
@@ -220,9 +378,10 @@ function render() {
     ctx.drawImage(c.im, x, y);
   }
   if (G.lots) drawLots(cx, cy);
+  if (G.car && !G.driving) drawCar(G.car.x, G.car.y, G.car.dir, cx, cy);
   // markers on the ground
   for (const mk of markers) drawPin(Math.round(mk.x - cx), Math.round(mk.y - cy), mk.kind);
-  // trees and Logan, sorted by their feet so you can walk behind trees
+  // trees and the walker or car, sorted by their feet so you can walk behind trees
   const p = G.player, pk = p.y, cell = P.tree_cell[0], sizes = P.tree_sizes;
   const vis = [];
   for (const t of sortedTrees) {
@@ -233,7 +392,7 @@ function render() {
   let drewPlayer = false;
   const pr = {x0: p.x - 12, x1: p.x + 12, y0: p.y - 42, y1: p.y};
   for (const t of vis) {
-    if (!drewPlayer && t.key > pk) { drawLogan(p, cx, cy); drewPlayer = true; }
+    if (!drewPlayer && t.key > pk) { drawPlayer(p, cx, cy); drewPlayer = true; }
     const dia = sizes[t.si], R = dia * T / 2, sx = t.li * cell, sy = t.si * P.tree_cell[1] + (cell - dia * T);
     const dx = Math.round(t.cx - cell / 2 - cx), dy = Math.round(t.cy - R - cy);
     const covers = drewPlayer && t.cx - R < pr.x1 && t.cx + R > pr.x0 && t.cy - R < pr.y1 && t.cy + R > pr.y0;
@@ -241,7 +400,7 @@ function render() {
     ctx.drawImage(treesImg, sx, sy, cell, dia * T + T, dx, dy, cell, dia * T + T);
     ctx.globalAlpha = 1;
   }
-  if (!drewPlayer) drawLogan(p, cx, cy);
+  if (!drewPlayer) drawPlayer(p, cx, cy);
   // edge of the quarter-mile square
   ctx.strokeStyle = '#f2b544'; ctx.lineWidth = 2; ctx.strokeRect(-cx + 1, -cy + 1, WORLD - 2, WORLD - 2);
   // upscale to the screen, crisp
@@ -281,7 +440,13 @@ function drawPin(x, y, kind) {   // little pixel flag on a post
   ctx.fillStyle = '#f2b544'; ctx.fillRect(x + 5, y - 20, 3, 3);
   ctx.fillStyle = 'rgba(0,0,0,.3)'; ctx.fillRect(x - 3, y, 8, 2);
 }
-function drawLogan(p, cx, cy) {
+function drawCar(x, y, dir, cx, cy) {
+  const k = {up: 0, right: 1, down: 2, left: 3}[dir] || 0;
+  ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.fillRect(Math.round(x - cx) - (k % 2 ? 22 : 10), Math.round(y - cy) - (k % 2 ? 8 : 20), k % 2 ? 46 : 22, k % 2 ? 20 : 44);
+  ctx.drawImage(carImg, k * 48, 0, 48, 48, Math.round(x - 24 - cx), Math.round(y - 24 - cy), 48, 48);
+}
+function drawPlayer(p, cx, cy) { if (G.driving && G.car) drawCar(p.x, p.y, G.car.dir, cx, cy); else drawWalker(p, cx, cy); }
+function drawWalker(p, cx, cy) {
   const fw = Math.round(32 * SPR_SCALE), fh = Math.round(58 * SPR_SCALE), foot = Math.round(55 * SPR_SCALE);
   const rows = {down: 1, up: 2, left: 3, right: 4};
   let row, frame;
@@ -289,7 +454,7 @@ function drawLogan(p, cx, cy) {
   else { row = p.dir === 'down' ? 0 : rows[p.dir]; frame = p.dir === 'down' ? Math.floor(p.t * 1.5) % 2 : 0; }
   const x = Math.round(p.x - fw / 2 - cx), y = Math.round(p.y - foot - cy);
   ctx.fillStyle = 'rgba(0,0,0,.28)'; ctx.beginPath(); ctx.ellipse(p.x - cx, p.y - cy, 8, 3, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.drawImage(logan, frame * fw, row * fh, fw, fh, x, y, fw, fh);
+  ctx.drawImage(walker, frame * fw, row * fh, fw, fh, x, y, fw, fh);
 }
 function drawLots(cx, cy) {
   ctx.strokeStyle = 'rgba(255,235,80,.85)'; ctx.lineWidth = 1;
@@ -329,12 +494,63 @@ function domRects() {   // on-screen controls the labels must stay clear of
   return out;
 }
 
+// ---------- area picker: list with big tap targets plus a small city map ----------
+function buildPicker() {
+  const list = $('areaList'); list.innerHTML = '';
+  for (const a of AREAS) {
+    const b = document.createElement('button'); b.className = 'area'; b.dataset.n = a.n;
+    b.innerHTML = '<span class="num">' + a.n + '</span><span class="nm"></span>'; b.querySelector('.nm').textContent = a.name;
+    b.addEventListener('click', () => pickArea(a.n)); list.appendChild(b);
+  }
+  loadImg('data/city.png').then(i => { cityImg = i; if (G.pickerOpen) drawCity(); }).catch(() => {});
+  const cm = $('cityMap');
+  cm.addEventListener('click', e => {
+    const r = cm.getBoundingClientRect(), C = CITYMETA, cs = r.width / (C.imax - C.imin + 1);
+    const i = C.imin + Math.floor((e.clientX - r.left) / cs), j = C.jmax - Math.floor((e.clientY - r.top) / cs);
+    const a = AREAS.find(q => q.i === i && q.j === j); if (a) pickArea(a.n);
+  });
+}
+function pickArea(n) { openPicker(false); if (!curArea || n !== curArea.n) loadArea(n, null); }
+G.pickArea = pickArea;
+function openPicker(on) {
+  G.pickerOpen = on; if (on) toggleMap(false);
+  $('picker').classList.toggle('hidden', !on); document.body.classList.toggle('menu', G.mapOpen || G.pickerOpen);
+  if (on) {
+    drawCity();
+    for (const b of document.querySelectorAll('#areaList .area')) b.classList.toggle('cur', !!curArea && +b.dataset.n === curArea.n);
+    const cur = document.querySelector('#areaList .area.cur'); if (cur) cur.scrollIntoView({block: 'center'});
+  }
+}
+G.openPicker = openPicker;
+function drawCity() {
+  const cm = $('cityMap'), C = CITYMETA; if (!C) return;
+  const land = W > H;
+  const cols = C.imax - C.imin + 1, rows = C.jmax - C.jmin + 1;
+  const maxW = land ? Math.min(W * 0.55, W - 300) : W - 24, maxH = land ? H - 80 : Math.min(H * 0.45, H - 300);
+  const cs = Math.max(4, Math.floor(Math.min(maxW / cols, maxH / rows)));
+  const w = cs * cols, h = cs * rows;
+  cm.width = Math.round(w * dpr); cm.height = Math.round(h * dpr); cm.style.width = w + 'px'; cm.style.height = h + 'px';
+  const k = cm.getContext('2d'); k.setTransform(dpr, 0, 0, dpr, 0, 0); k.imageSmoothingEnabled = false;
+  k.fillStyle = '#0b1020'; k.fillRect(0, 0, w, h);
+  if (cityImg) k.drawImage(cityImg, 0, 0, w, h);
+  k.strokeStyle = 'rgba(255,255,255,.35)'; k.lineWidth = 1;
+  k.font = '700 ' + Math.max(7, Math.floor(cs * 0.42)) + 'px "Trebuchet MS",sans-serif'; k.textAlign = 'center'; k.textBaseline = 'middle';
+  for (const a of AREAS) {
+    const x = (a.i - C.imin) * cs, y = (C.jmax - a.j) * cs;
+    k.strokeRect(x + 0.5, y + 0.5, cs - 1, cs - 1);
+    if (cs >= 15) { k.lineWidth = 3; k.strokeStyle = '#0b1020'; k.strokeText(a.n, x + cs / 2, y + cs / 2); k.fillStyle = '#fff'; k.fillText(a.n, x + cs / 2, y + cs / 2); k.lineWidth = 1; k.strokeStyle = 'rgba(255,255,255,.35)'; }
+  }
+  if (curArea) { k.strokeStyle = '#f2b544'; k.lineWidth = 3; k.strokeRect((curArea.i - C.imin) * cs + 1.5, (C.jmax - curArea.j) * cs + 1.5, cs - 3, cs - 3); }
+  const home = AREAS[0]; k.fillStyle = '#b3262e'; k.strokeStyle = '#fff'; k.lineWidth = 1.5;
+  k.fillRect((home.i - C.imin) * cs + cs / 2 - 4, (C.jmax - home.j) * cs + cs / 2 - 4, 8, 8); k.strokeRect((home.i - C.imin) * cs + cs / 2 - 4, (C.jmax - home.j) * cs + cs / 2 - 4, 8, 8);
+}
+
 // ---------- map screen ----------
 let ovImg = null;
 function toggleMap(force) {
-  G.mapOpen = force === undefined ? !G.mapOpen : force;
+  G.mapOpen = force === undefined ? !G.mapOpen : force; document.body.classList.toggle('menu', G.mapOpen || G.pickerOpen);
   $('mapScreen').classList.toggle('hidden', !G.mapOpen);
-  if (G.mapOpen) { if (ovImg) drawMap(); else loadImg('data/overview.png').then(i => { ovImg = i; drawMap(); }); }
+  if (G.mapOpen) { if (ovImg) drawMap(); else loadImg('data/a/' + curArea.dir + '/overview.png').then(i => { ovImg = i; drawMap(); }); }
 }
 function drawMap() {
   if (!ovImg) return;

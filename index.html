@@ -7,13 +7,14 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="format-detection" content="telephone=no">
 <meta name="robots" content="noindex, nofollow">
-<title>Phillips Road Pixel Walk</title>
+<title>Massillon Pixel Walk</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <canvas id="view"></canvas>
-<div id="hud"><div id="where">Loading...</div><div id="homeHint"></div></div>
+<div id="hud"><div id="areaName">Massillon</div><div id="where">Loading...</div><div id="homeHint"></div></div>
+<button id="bAreas" aria-label="Pick an area">Areas</button>
 <div id="dialog" class="hidden"></div>
 <div id="pad" aria-label="Walk">
   <svg viewBox="0 0 100 100" width="100%" height="100%">
@@ -30,6 +31,7 @@
   </svg>
 </div>
 <button id="bLook">Look</button>
+<button id="bCar" aria-label="Get in or out of the car">CAR</button>
 <div id="btns">
   <button id="bMap" aria-label="Map">Map</button>
   <button id="bIn" aria-label="Zoom in">+</button>
@@ -39,13 +41,18 @@
 <div id="mapScreen" class="hidden">
   <canvas id="mapCanvas"></canvas>
   <div id="mapInfo">
-    <b>Quarter mile around 879 Phillips Rd NE, Massillon</b><br>
+    <b id="mapTitle">Massillon</b><br>Each area is a real quarter mile (402 m) square of Massillon.<br>
     Pixel world built from real data: roads, sidewalks and lot lines from Stark County GIS; building footprints from
     Microsoft (ODbL); trees, lawns, driveways and pools traced from USGS NAIP 2023 aerial imagery (public domain);
-    creek and park paths &copy; OpenStreetMap contributors (ODbL). 1 tile = 1.5 m.
+    water, streams and park paths &copy; OpenStreetMap contributors (ODbL). 1 tile = 1.5 m.
   </div>
   <button id="bClose">Back</button>
 </div>
+<div id="picker" class="hidden">
+  <div id="pkHead"><b>Pick an area of Massillon</b><button id="pkClose">Back</button></div>
+  <div id="pkBody"><div id="pkMapWrap"><canvas id="cityMap" aria-label="City map, tap an area"></canvas><div id="pkHint">Tap a square on the map, or pick from the list. Area 1 is home.</div></div><div id="areaList"></div></div>
+</div>
+<div id="loadMsg" class="hidden">Loading...</div>
 <div id="draft">DRAFT</div>
 <script src="game.js"></script>
 </body>
